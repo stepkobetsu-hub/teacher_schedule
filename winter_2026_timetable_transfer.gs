@@ -118,7 +118,38 @@ const WINTER_ADMIN_URL = 'https://stepkobetsu-hub.github.io/teacher_schedule/win
 function winterDirectHash_(s){
   return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8));
 }
-function winterDirectSignature_(p){return winterDirectHash_(JSON.stringify(p.out.map(g=>[g.school,g.date,g.slot,g.row,g.col,g.name])));}
+function winterDirectPlan_(input,groups,conditional,overwrite){
+  const submitted=new Map();
+  for(const [k,rows] of input.map){
+    const school=k.split('|')[0];
+    if(!submitted.has(school))submitted.set(school,new Set());
+    for(const code of rows.keys())submitted.get(school).add(code);
+  }
+  const originals=new Map(),key=g=>g.school+'|'+g.row+'|'+g.col;
+  const eligible=g=>{
+    if(!overwrite||g.formula||!g.existing)return false;
+    const n=winterNorm_(g.existing),matches=[];
+    for(const [code,name] of input.names){
+      const surname=String(name).trim().split(/[\s　]+/)[0];
+      if(n===winterNorm_(name)||n===winterNorm_(surname))matches.push(code);
+    }
+    return matches.length===1&&(submitted.get(g.school)||new Set()).has(matches[0]);
+  };
+  const cleaned=groups.map(g=>{
+    if(!eligible(g))return g;
+    originals.set(key(g),g);return {...g,existing:''};
+  });
+  const p=winterPlan_(input,cleaned,conditional);
+  const assigned=new Map(p.out.map(g=>[key(g),g]));
+  const changes=[];
+  for(const g of p.out){
+    const old=originals.get(key(g))?.existing||'';
+    if(old!==g.name)changes.push({...g,oldValue:old});
+  }
+  for(const [k,g] of originals)if(!assigned.has(k))changes.push({...g,oldValue:g.existing,name:'',conditional:false});
+  return {...p,changes,updated:changes.filter(g=>g.oldValue&&g.name).length,cleared:changes.filter(g=>g.oldValue&&!g.name).length,kept:groups.filter(g=>g.existing||g.formula).length-changes.filter(g=>g.oldValue).length};
+}
+function winterDirectSignature_(p){return winterDirectHash_(JSON.stringify(p.changes.map(g=>[g.school,g.date,g.slot,g.row,g.col,g.oldValue,g.name])));}
 function winterDirectPage_(title,message,js){
   const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   return HtmlService.createHtmlOutput('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base target="_top"><style>body{font:16px system-ui,sans-serif;background:#eef4ff;color:#17324d;margin:0;padding:24px}main{max-width:720px;margin:auto;background:white;border-radius:16px;padding:24px;box-shadow:0 8px 25px #17324d20}h1{font-size:24px}pre{white-space:pre-wrap;font:inherit;line-height:1.7}button,a{display:inline-block;padding:12px 18px;border-radius:8px;font:inherit;font-weight:700}button{border:0;background:#1555bc;color:white;cursor:pointer}button:disabled{opacity:.6}a{color:#1555bc}#result{white-space:pre-wrap}</style></head><body><main><h1>'+esc(title)+'</h1><pre>'+esc(message)+'</pre>'+(js?'<button id="apply">担当欄へ反映する</button><p id="result" role="status"></p>':'')+'<a href="'+WINTER_ADMIN_URL+'">管理者画面へ戻る</a></main>'+(js?'<script>'+js+'</script>':'')+'</body></html>').setTitle(title);
@@ -128,38 +159,41 @@ function doPost(e){
   try{
     const raw=String(e&&e.parameter&&e.parameter.payload||'');
     if(!raw||raw.length>1000000)throw new Error('転記データがありません、または大きすぎます。');
-    const yes=e.parameter.conditional==='1';
-    const input=winterInput_(raw),ss=SpreadsheetApp.openById(WINTER_DIRECT_ID),read=winterRead_(ss),plan=winterPlan_(input,read.groups,yes);
-    if(!plan.out.length)return winterDirectPage_('新規入力なし','入力できる空欄がありません。既存担当：'+plan.kept+'件／未割当：'+plan.shortages.length+'件','');
+    const yes=e.parameter.conditional==='1',overwrite=e.parameter.overwrite==='1';
+    const input=winterInput_(raw),ss=SpreadsheetApp.openById(WINTER_DIRECT_ID),read=winterRead_(ss),plan=winterDirectPlan_(input,read.groups,yes,overwrite);
+    if(!plan.changes.length)return winterDirectPage_('更新なし','最新の回答と時間割に変更はありません。既存担当：'+plan.kept+'件／未割当：'+plan.shortages.length+'件','');
     const nonce=Utilities.getUuid(),sig=winterDirectSignature_(plan);
-    CacheService.getUserCache().put('winterDirect:'+nonce,JSON.stringify({hash:winterDirectHash_(raw),conditional:yes,signature:sig}),600);
-    const totals=Object.keys(WINTER_SHEETS).map(s=>s+'校：'+plan.out.filter(g=>g.school===s).length+'件').join('\n');
-    const examples=plan.out.slice(0,20).map(g=>g.school+' '+g.date+' '+WINTER_SLOTS[g.slot]+' '+g.name).join('\n');
-    const message=totals+'\n既存担当を保持：'+plan.kept+'件\n未割当の授業枠：'+plan.shortages.length+'件\n△：'+plan.conditional+'件\n結合未確認のため除外：'+read.warnings.length+'行\n\n入力例（最大20件）\n'+examples+'\n\n生徒がいない時間帯も入力対象です。科目適性は別途確認してください。';
+    CacheService.getUserCache().put('winterDirect:'+nonce,JSON.stringify({hash:winterDirectHash_(raw),conditional:yes,overwrite,signature:sig}),600);
+    const totals=Object.keys(WINTER_SHEETS).map(s=>s+'校：'+plan.changes.filter(g=>g.school===s).length+'件').join('\n');
+    const examples=plan.changes.slice(0,20).map(g=>g.school+' '+g.date+' '+WINTER_SLOTS[g.slot]+' '+(g.oldValue?g.oldValue+' → ':'')+(g.name||'（空欄）')).join('\n');
+    const message=totals+'\n既存担当の書き換え：'+plan.updated+'件\n回答変更による旧担当解除：'+plan.cleared+'件\n既存担当を保持：'+plan.kept+'件\n未割当の授業枠：'+plan.shortages.length+'件\n△：'+plan.conditional+'件\n結合未確認のため除外：'+read.warnings.length+'行\n\n入力例（最大20件）\n'+examples+'\n\n生徒がいない時間帯も入力対象です。科目適性は別途確認してください。';
     const safe=v=>JSON.stringify(v).replace(/</g,'\\u003c').replace(/>/g,'\\u003e').replace(/&/g,'\\u0026');
-    const js='const payload='+safe(raw)+',conditional='+JSON.stringify(yes)+',nonce='+safe(nonce)+';const b=document.getElementById("apply"),r=document.getElementById("result");b.onclick=()=>{b.disabled=true;r.textContent="反映中…";google.script.run.withSuccessHandler(v=>{r.textContent=v;b.textContent="処理完了";}).withFailureHandler(e=>{r.textContent="反映できませんでした。"+e.message;b.textContent="管理者画面から再実行してください";}).winterDirectApply(payload,conditional,nonce);};';
+    const js='const payload='+safe(raw)+',conditional='+JSON.stringify(yes)+',overwrite='+JSON.stringify(overwrite)+',nonce='+safe(nonce)+';const b=document.getElementById("apply"),r=document.getElementById("result");b.onclick=()=>{b.disabled=true;r.textContent="反映中…";google.script.run.withSuccessHandler(v=>{r.textContent=v;b.textContent="処理完了";}).withFailureHandler(e=>{r.textContent="反映できませんでした。"+e.message;b.textContent="管理者画面から再実行してください";}).winterDirectApply(payload,conditional,overwrite,nonce);};';
     return winterDirectPage_('冬休み時間割への一括入力確認',message,js);
   }catch(e){return winterDirectPage_('一括入力できません',String(e.message||e),'');}
 }
-function winterDirectApply(raw,conditional,nonce){
-  if(typeof raw!=='string'||raw.length>1000000||typeof conditional!=='boolean'||!/^[-a-f0-9]{36}$/.test(nonce))throw new Error('不正な転記依頼です。');
+function winterDirectApply(raw,conditional,overwrite,nonce){
+  if(typeof raw!=='string'||raw.length>1000000||typeof conditional!=='boolean'||typeof overwrite!=='boolean'||!/^[-a-f0-9]{36}$/.test(nonce))throw new Error('不正な転記依頼です。');
   const lock=LockService.getScriptLock();lock.waitLock(20000);
   try{
     const cache=CacheService.getUserCache(),key='winterDirect:'+nonce,record=cache.get(key);
     if(!record)throw new Error('確認期限が切れました。管理者画面から再実行してください。');
     const proof=JSON.parse(record);
-    if(proof.hash!==winterDirectHash_(raw)||proof.conditional!==conditional)throw new Error('確認したデータと一致しません。');
-    const ss=SpreadsheetApp.openById(WINTER_DIRECT_ID),read=winterRead_(ss),again=winterPlan_(winterInput_(raw),read.groups,conditional);
+    if(proof.hash!==winterDirectHash_(raw)||proof.conditional!==conditional||proof.overwrite!==overwrite)throw new Error('確認したデータと一致しません。');
+    const ss=SpreadsheetApp.openById(WINTER_DIRECT_ID),read=winterRead_(ss),again=winterDirectPlan_(winterInput_(raw),read.groups,conditional,overwrite);
     if(winterDirectSignature_(again)!==proof.signature)throw new Error('確認中に時間割が変更されました。もう一度実行してください。');
     cache.remove(key);
     const written=[];
-    for(const g of again.out){
+    for(const g of again.changes){
       const cell=g.sh.getRange(g.row,g.col);
-      if(cell.getDisplayValue()||cell.getFormula())continue;
-      cell.setValue(g.name);written.push(g);
+      if(cell.getFormula()||String(cell.getDisplayValue()).trim()!==g.oldValue)continue;
+      if(g.name)cell.setValue(g.name);else cell.clearContent();written.push(g);
     }
     SpreadsheetApp.flush();
     const verified=written.filter(g=>g.sh.getRange(g.row,g.col).getDisplayValue()===g.name).length;
-    return verified+'件の担当欄への入力を確認しました。\n既存担当欄は保持しました。未割当：'+again.shortages.length+'件。';
+    return verified+'件の担当欄の更新を確認しました。\n未割当：'+again.shortages.length+'件。';
   }finally{lock.releaseLock();}
 }
+
+// 初回のみ実行し、固定の時間割へのアクセス権限を確認する（書き込みなし）。
+function winterDirectAuthorize(){const ss=SpreadsheetApp.openById(WINTER_DIRECT_ID);if(!Object.values(WINTER_SHEETS).every(n=>ss.getSheetByName(n)))throw new Error('対象シートが見つかりません。');console.log('冬休み時間割へのアクセス確認成功：'+ss.getName());}
