@@ -229,7 +229,7 @@ input[type=file]{font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radi
       <button id="reloadTeachers" class="gray" type="button">再読み込み</button>
       <button id="selectDisplayBtn" class="blue" type="button">表示する先生を選択</button>
       <button id="printBtn" class="gray" type="button">印刷する先生を選択</button>
-      <button id="transferScheduleBtn" class="orange" type="button">出勤可能日CSV出力</button>
+      <button id="transferScheduleBtn" class="orange" type="button">時間割へ一括入力</button><button id="csvScheduleBtn" class="gray" type="button">CSV出力</button>
     </div>
     <div id="teachersArea"></div>
     <div id="teachersMsg" class="msg"></div>
@@ -241,7 +241,7 @@ input[type=file]{font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radi
     <div class="row noPrint">
       <button id="reloadStatus" class="gray" type="button">再読み込み</button>
       <button id="printStatus" class="gray" type="button">印刷する</button>
-      <button id="transferScheduleFromStatusBtn" class="orange" type="button">出勤可能日CSV出力</button>
+      <button id="transferScheduleFromStatusBtn" class="orange" type="button">時間割へ一括入力</button><button id="csvScheduleFromStatusBtn" class="gray" type="button">CSV出力</button>
     </div>
     <div id="statusArea"></div>
     <div id="statusMsg" class="msg"></div>
@@ -1369,7 +1369,7 @@ async function runTeacherSelect(){
   }
 }
 
-async function bulkWriteSchedule(){
+async function downloadScheduleCsv(){
   const id=tab==='status'?'statusMsg':'teachersMsg';
   try{
     const rows=await rest('winter_2026_availability?select=teacher_code,teacher_name,date,slot_index,value,school&school=eq.'+encodeURIComponent(school));
@@ -1381,8 +1381,37 @@ async function bulkWriteSchedule(){
     const lines=[['校舎','日付','開始時刻','講師番号','講師氏名','可否'],...data.map(r=>[r.school,r.date,timeShort[r.slot_index],r.teacher_code,r.teacher_name,r.value])];
     const blob=new Blob(['\uFEFF'+lines.map(r=>r.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
     const link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download='冬休み出勤可能日_'+school+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
-    msg(id,'出勤可能日CSVを出力しました。時間割の担当欄への直接転記は準備中です。',true);
+    msg(id,'出勤可能日CSVを出力しました。',true);
   }catch(e){msg(id,'CSV出力できません。\n'+(e.message||String(e)),false);}
+}
+async function bulkWriteSchedule(){
+  const id=tab==='status'?'statusMsg':'teachersMsg';
+  try{
+    msg(id,'両校舎の有効講師データを集計中...',true);
+    const active=await rest('teachers?select=code,name&active=eq.true');
+    const names=new Map(active.map(r=>[String(r.code),String(r.name||'').trim()]));
+    const entries=[];
+    for(let offset=0;;offset+=500){
+      const rows=await rest('winter_2026_availability?select=teacher_code,date,slot_index,value,school&order=school.asc,date.asc,slot_index.asc,teacher_code.asc&limit=500&offset='+offset);
+      if(!Array.isArray(rows))throw new Error('出勤可能日の読み込みに失敗しました。');
+      entries.push(...rows.filter(r=>names.has(String(r.teacher_code))&&names.get(String(r.teacher_code))&&['○','△'].includes(r.value)).map(r=>({...r,teacher_name:names.get(String(r.teacher_code))})));
+      if(rows.length<500)break;
+      if(offset>=15000)throw new Error('データ件数が上限を超えています。');
+    }
+    if(!entries.length){msg(id,'出勤可能日の回答がまだありません。',false);return;}
+    const payload=JSON.stringify({version:'STEP_WINTER_2026_V1',entries});
+    const overlay=document.createElement('dialog');
+    overlay.style.cssText='max-width:min(680px,94vw);width:680px;border:0;border-radius:16px;padding:24px;box-shadow:0 15px 60px #0005';
+    const title=document.createElement('h2');title.textContent='冬休み時間割へ一括入力';
+    const desc=document.createElement('p');desc.textContent='両校舎の回答'+entries.length+'件を準備しました。重複防止のため両校舎まとめて転記します。① データをコピー ② 時間割を開く ③ 上部の「❄️ 冬休み講習」→「講師担当欄へ一括入力」を選び貼り付けます。';
+    const box=document.createElement('textarea');box.readOnly=true;box.value=payload;box.style.cssText='width:100%;height:110px;box-sizing:border-box';
+    const status=document.createElement('p');status.setAttribute('role','status');
+    const copy=document.createElement('button');copy.className='blue';copy.textContent='① 転記用データをコピー';copy.onclick=async()=>{try{await navigator.clipboard.writeText(payload);status.textContent='コピーしました。';}catch(e){box.focus();box.select();status.textContent='選択しました。Ctrl+Cでコピーしてください。';}};
+    const open=document.createElement('a');open.href=SCHEDULE_TRANSFER_TARGETS[school].url;open.target='_blank';open.rel='noopener noreferrer';open.textContent='② 冬休み時間割を開く';open.style.cssText='display:inline-block;margin:12px;font-weight:bold';
+    const close=document.createElement('button');close.className='gray';close.textContent='閉じる';close.onclick=()=>overlay.close();
+    overlay.append(title,desc,box,status,copy,open,close);document.body.append(overlay);overlay.addEventListener('close',()=>overlay.remove(),{once:true});overlay.showModal();
+    msg(id,'一括入力データを準備しました。時間割側の専用メニューで確認して反映してください。',true);
+  }catch(e){msg(id,'転記データを作成できません。\n'+(e.message||String(e)),false);}
 }
 function setImportBusy(isBusy, text){
   const b1 = $('syncTeachersFromSheet');
@@ -1608,6 +1637,8 @@ $('reloadTeachers').onclick=loadTeachersView;
 $('selectDisplayBtn').onclick=()=>openTeacherSelect('display');
 $('printBtn').onclick=()=>openTeacherSelect('print');
 $('transferScheduleBtn').onclick=bulkWriteSchedule;
+$('csvScheduleBtn').onclick=downloadScheduleCsv;
+$('csvScheduleFromStatusBtn').onclick=downloadScheduleCsv;
 $('teacherSelectClose').onclick=closeTeacherSelect;
 $('teacherSelectCloseTop').onclick=closeTeacherSelect;
 $('teacherAllOn').onclick=()=>teacherSelectAll(true);
