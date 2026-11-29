@@ -193,28 +193,28 @@ function rawDateToDate(raw){
 }
 
 function isDeadlinePassed(){
-  if(!currentDeadline) return false;
-  const d = rawDateToDate(currentDeadline);
-  if(!d) return false;
-  const today = new Date();
-  today.setHours(0,0,0,0);
-  d.setHours(0,0,0,0);
-  return today > d;
+  if(!currentDeadline || !/^\d{4}\/\d{2}\/\d{2}$/.test(currentDeadline)) return true;
+  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()).replaceAll('-','/');
+  return today > currentDeadline;
 }
-
 function applyDeadlineState(){
-  const btn = $('saveBtn');
-  if(!btn) return;
-  if(isDeadlinePassed()){
-    btn.disabled = true;
-    btn.textContent = '締切後のため保存できません';
-    showMsg('saveMsg','締切を過ぎています。変更は教室担当者へ直接連絡してください。',false);
-  }else{
-    btn.disabled = false;
-    btn.textContent = '保存して送信';
-  }
+  const btn=$('saveBtn');
+  if(!btn)return;
+  const locked=isDeadlinePassed();
+  document.querySelectorAll('#tableArea .slot').forEach(b=>b.disabled=locked);
+  btn.disabled=locked;
+  btn.textContent=locked?'登録・変更できません':'保存して送信';
+  if(locked)showMsg('saveMsg',currentDeadline?'締切を過ぎています。内容は閲覧できます。変更は教室担当者へ直接連絡してください。':'締切を確認できません。再読み込みしてください。',false);
+  else if(/^締切を(過ぎています|確認できません)/.test($('saveMsg').textContent)){ $('saveMsg').textContent=''; $('saveMsg').className='msg'; }
 }
-
+async function refreshDeadline(){
+  currentDeadline=null;
+  try{
+    const rows=await rest('winter_2026_deadlines?select=school,deadline&school=eq.'+encodeURIComponent(school));
+    if(Array.isArray(rows)&&rows[0]?.deadline)currentDeadline=String(rows[0].deadline).replaceAll('-','/').slice(0,10);
+  }catch(e){console.warn('deadline check failed',e);}
+  applyDeadlineState();
+}
 async function rest(path, options={}){
   const token=await getTeacherToken();
   if(!token)throw new Error('ログインが必要です。');
@@ -290,7 +290,8 @@ async function loadDeadlineNotice(){
     $('deadlinePopup').classList.remove('hidden');
     applyDeadlineState();
   }catch(e){
-    // 締切表示が失敗しても、出勤登録自体は止めない
+    currentDeadline=null;
+    applyDeadlineState();
     console.warn('deadline notice error', e);
   }
 }
@@ -374,9 +375,11 @@ function render(){
   });
   h+='</tbody></table>';
   $('tableArea').innerHTML=h;
+  applyDeadlineState();
 }
 
 function toggle(key){
+  if(isDeadlinePassed()){applyDeadlineState();return;}
   const current=avail[key]||'';
   if(current==='') avail[key]='○';
   else if(current==='○') avail[key]='△';
@@ -394,6 +397,7 @@ async function save(){
       if($('topBackBtn')) $('topBackBtn').classList.add('hidden');
       return;
     }
+    await refreshDeadline();
     if(isDeadlinePassed()){
       applyDeadlineState();
       return;
@@ -463,6 +467,8 @@ $('topBackBtn').addEventListener('click',goTop);
 $('helpToggle').addEventListener('click',()=>{const h=$('helpText');h.classList.toggle('hidden');$('helpToggle').textContent=h.classList.contains('hidden')?'○・△の説明を表示':'○・△の説明を隠す';});
 $('deadlineClose').addEventListener('click', closeDeadlinePopup);
 
+setInterval(()=>{if(teacher && !$('main').classList.contains('hidden')) refreshDeadline();},60000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden && teacher && !$('main').classList.contains('hidden')) refreshDeadline();});
 document.addEventListener('DOMContentLoaded',()=>{
   const savedSchool=localStorage.getItem('step_teacher_school');
   if(savedSchool) setSchool(savedSchool);
