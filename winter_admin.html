@@ -140,8 +140,11 @@ input[type=file]{font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radi
 
 
 @keyframes adminSavePulse{0%,100%{background:#c62828;box-shadow:0 0 0 0 #c6282844}50%{background:#ef5350;box-shadow:0 0 0 5px #c6282844}}
+#adminEditAvailability:not(.dirty){background:#c75c67;color:#fff}
+#adminEditAvailability:not(.dirty):hover{background:#ad4550}
 #adminEditAvailability.dirty{color:#fff;background:#c62828;animation:adminSavePulse 1.4s ease-in-out infinite;min-height:48px;font-size:16px}
 @media(prefers-reduced-motion:reduce){#adminEditAvailability.dirty{animation:none;outline:3px solid #c62828;outline-offset:3px}}
+.adminSlotEdit{font-size:21px;line-height:1.2;text-align:center;min-height:40px}.adminSlotEdit option{font-size:20px}
 .adminSlotEdit.pending{outline:2px solid #c62828;outline-offset:1px}
 </style>
 </head>
@@ -873,7 +876,7 @@ function renderTeachers(){
         }else{
           const row=availability.find(a=>String(a.teacher_code)===String(t.code)&&a.date===d.date&&Number(a.slot_index)===i);
           const draft=adminPending.get(adminSlotKey(school,t.code,d.date,i));const shown=draft?draft.next:(row?row.value:'');
-          h+=adminEditMode?'<td><select class="adminSlotEdit '+(draft?'pending':'')+'" data-code="'+escapeHtml(String(t.code))+'" data-date="'+escapeHtml(d.date)+'" data-slot="'+i+'" aria-label="出勤可否" style="min-width:64px;font-weight:800;padding:6px;border-radius:7px;background:#fff7ed;border:1px solid #fdba74;color:#111827"><option value="" '+(!shown?'selected':'')+'>空欄</option><option value="○" '+(shown==='○'?'selected':'')+'>○</option><option value="△" '+(shown==='△'?'selected':'')+'>△</option></select></td>':'<td>'+markHtml(shown)+'</td>';
+          h+=adminEditMode?'<td><select class="adminSlotEdit '+(draft?'pending':'')+'" data-code="'+escapeHtml(String(t.code))+'" data-date="'+escapeHtml(d.date)+'" data-slot="'+i+'" aria-label="出勤可否" style="min-width:76px;font-weight:800;padding:6px;border-radius:7px;background:#fff7ed;border:1px solid #fdba74;color:#111827"><option value="" '+(!shown?'selected':'')+'>空欄</option><option value="○" '+(shown==='○'?'selected':'')+'>◯</option><option value="△" '+(shown==='△'?'selected':'')+'>△</option></select></td>':'<td>'+markHtml(shown)+'</td>';
         }
       }
 
