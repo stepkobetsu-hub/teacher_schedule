@@ -1,4 +1,4 @@
-/** @OnlyCurrentDoc */
+// この転記処理は固定の2026冬期時間割のみを対象とする。
 // 2026冬期講習・担当欄一括入力（このスプレッドシートのみ）
 const WINTER_SHEETS = {'神領':'★神領冬時間割','大手町':'★大手町冬時間割'};
 const WINTER_SLOTS = ['13:00','14:20','15:45','17:10','18:35','20:00'];
@@ -111,4 +111,55 @@ function winterTransfer(){
       ui.alert('入力結果',verified+'件入力を確認しました。\n未割当：'+again.shortages.length+'件\n△は確認のうえ確定してください。',ui.ButtonSet.OK);
     }finally{lock.releaseLock();}
   }catch(e){ui.alert('一括入力できませんでした：'+e.message);}
+}
+
+const WINTER_DIRECT_ID = '1a20-wWWmTgzXDR7J0cO2VNZUWE9o171GcO-708mLjnA';
+const WINTER_ADMIN_URL = 'https://stepkobetsu-hub.github.io/teacher_schedule/winter_admin.html';
+function winterDirectHash_(s){
+  return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8));
+}
+function winterDirectSignature_(p){return winterDirectHash_(JSON.stringify(p.out.map(g=>[g.school,g.date,g.slot,g.row,g.col,g.name])));}
+function winterDirectPage_(title,message,js){
+  const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  return HtmlService.createHtmlOutput('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base target="_top"><style>body{font:16px system-ui,sans-serif;background:#eef4ff;color:#17324d;margin:0;padding:24px}main{max-width:720px;margin:auto;background:white;border-radius:16px;padding:24px;box-shadow:0 8px 25px #17324d20}h1{font-size:24px}pre{white-space:pre-wrap;font:inherit;line-height:1.7}button,a{display:inline-block;padding:12px 18px;border-radius:8px;font:inherit;font-weight:700}button{border:0;background:#1555bc;color:white;cursor:pointer}button:disabled{opacity:.6}a{color:#1555bc}#result{white-space:pre-wrap}</style></head><body><main><h1>'+esc(title)+'</h1><pre>'+esc(message)+'</pre>'+(js?'<button id="apply">担当欄へ反映する</button><p id="result" role="status"></p>':'')+'<a href="'+WINTER_ADMIN_URL+'">管理者画面へ戻る</a></main>'+(js?'<script>'+js+'</script>':'')+'</body></html>').setTitle(title);
+}
+function doGet(){return winterDirectPage_('冬休み時間割 一括入力','管理者画面の「時間割へ一括入力」から開いてください。','');}
+function doPost(e){
+  try{
+    const raw=String(e&&e.parameter&&e.parameter.payload||'');
+    if(!raw||raw.length>1000000)throw new Error('転記データがありません、または大きすぎます。');
+    const yes=e.parameter.conditional==='1';
+    const input=winterInput_(raw),ss=SpreadsheetApp.openById(WINTER_DIRECT_ID),read=winterRead_(ss),plan=winterPlan_(input,read.groups,yes);
+    if(!plan.out.length)return winterDirectPage_('新規入力なし','入力できる空欄がありません。既存担当：'+plan.kept+'件／未割当：'+plan.shortages.length+'件','');
+    const nonce=Utilities.getUuid(),sig=winterDirectSignature_(plan);
+    CacheService.getUserCache().put('winterDirect:'+nonce,JSON.stringify({hash:winterDirectHash_(raw),conditional:yes,signature:sig}),600);
+    const totals=Object.keys(WINTER_SHEETS).map(s=>s+'校：'+plan.out.filter(g=>g.school===s).length+'件').join('\n');
+    const examples=plan.out.slice(0,20).map(g=>g.school+' '+g.date+' '+WINTER_SLOTS[g.slot]+' '+g.name).join('\n');
+    const message=totals+'\n既存担当を保持：'+plan.kept+'件\n未割当の授業枠：'+plan.shortages.length+'件\n△：'+plan.conditional+'件\n結合未確認のため除外：'+read.warnings.length+'行\n\n入力例（最大20件）\n'+examples+'\n\n生徒がいない時間帯も入力対象です。科目適性は別途確認してください。';
+    const safe=v=>JSON.stringify(v).replace(/</g,'\\u003c').replace(/>/g,'\\u003e').replace(/&/g,'\\u0026');
+    const js='const payload='+safe(raw)+',conditional='+JSON.stringify(yes)+',nonce='+safe(nonce)+';const b=document.getElementById("apply"),r=document.getElementById("result");b.onclick=()=>{b.disabled=true;r.textContent="反映中…";google.script.run.withSuccessHandler(v=>{r.textContent=v;b.textContent="処理完了";}).withFailureHandler(e=>{r.textContent="反映できませんでした。"+e.message;b.textContent="管理者画面から再実行してください";}).winterDirectApply(payload,conditional,nonce);};';
+    return winterDirectPage_('冬休み時間割への一括入力確認',message,js);
+  }catch(e){return winterDirectPage_('一括入力できません',String(e.message||e),'');}
+}
+function winterDirectApply(raw,conditional,nonce){
+  if(typeof raw!=='string'||raw.length>1000000||typeof conditional!=='boolean'||!/^[-a-f0-9]{36}$/.test(nonce))throw new Error('不正な転記依頼です。');
+  const lock=LockService.getScriptLock();lock.waitLock(20000);
+  try{
+    const cache=CacheService.getUserCache(),key='winterDirect:'+nonce,record=cache.get(key);
+    if(!record)throw new Error('確認期限が切れました。管理者画面から再実行してください。');
+    const proof=JSON.parse(record);
+    if(proof.hash!==winterDirectHash_(raw)||proof.conditional!==conditional)throw new Error('確認したデータと一致しません。');
+    const ss=SpreadsheetApp.openById(WINTER_DIRECT_ID),read=winterRead_(ss),again=winterPlan_(winterInput_(raw),read.groups,conditional);
+    if(winterDirectSignature_(again)!==proof.signature)throw new Error('確認中に時間割が変更されました。もう一度実行してください。');
+    cache.remove(key);
+    const written=[];
+    for(const g of again.out){
+      const cell=g.sh.getRange(g.row,g.col);
+      if(cell.getDisplayValue()||cell.getFormula())continue;
+      cell.setValue(g.name);written.push(g);
+    }
+    SpreadsheetApp.flush();
+    const verified=written.filter(g=>g.sh.getRange(g.row,g.col).getDisplayValue()===g.name).length;
+    return verified+'件の担当欄への入力を確認しました。\n既存担当欄は保持しました。未割当：'+again.shortages.length+'件。';
+  }finally{lock.releaseLock();}
 }
