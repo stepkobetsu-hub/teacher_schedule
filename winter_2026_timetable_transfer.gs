@@ -20,6 +20,11 @@ function winterInput_(s){
   const x=JSON.parse(s);
   if(x.version!=='STEP_WINTER_2026_V1'||!Array.isArray(x.entries)||x.entries.length>15000)throw new Error('冬休み2026の転記データではありません。');
   const map=new Map(), names=new Map();
+  const roster=Array.isArray(x.roster)?x.roster:null;
+  if(roster){
+    if(!roster.length||roster.length>2000)throw new Error('講師一覧が不正です。');
+    for(const t of roster){const code=String(t.code||''),name=String(t.name||'').trim();if(!/^\d{4,8}$/.test(code)||!name||name.length>80||/^[=+\-@]/.test(name)||names.has(code))throw new Error('講師一覧が不正です。');names.set(code,name);}
+  }
   x.entries.forEach(r=>{
     const school=String(r.school||''),date=String(r.date||''),slot=Number(r.slot_index),code=String(r.teacher_code||''),name=String(r.teacher_name||'').trim(),value=String(r.value||'');
     if(!WINTER_SHEETS[school]||!/^202[67]\/\d{2}\/\d{2}$/.test(date)||!Number.isInteger(slot)||slot<0||slot>5||!/^\d{4,8}$/.test(code)||!name||name.length>80||/^[=+\-@]/.test(name)||!['○','△'].includes(value))return;
@@ -27,10 +32,11 @@ function winterInput_(s){
     if(!map.has(key))map.set(key,new Map());
     const old=map.get(key).get(code);
     if(!old||value==='○')map.get(key).set(code,{code,name,value});
+    if(roster&&names.get(code)!==name)throw new Error('回答と講師一覧が一致しません。');
     names.set(code,name);
   });
-  if(!map.size)throw new Error('有効な出勤可能日がありません。');
-  return {map,names};
+  if(!map.size&&!roster)throw new Error('有効な出勤可能日がありません。');
+  return {map,names,completeRoster:!!roster};
 }
 function winterRead_(ss){
   const groups=[],warnings=[];
@@ -133,7 +139,7 @@ function winterDirectPlan_(input,groups,conditional,overwrite){
       const surname=String(name).trim().split(/[\s　]+/)[0];
       if(n===winterNorm_(name)||n===winterNorm_(surname))matches.push(code);
     }
-    return matches.length===1&&(submitted.get(g.school)||new Set()).has(matches[0]);
+    return matches.length===1&&(input.completeRoster||(submitted.get(g.school)||new Set()).has(matches[0]));
   };
   const cleaned=groups.map(g=>{
     if(!eligible(g))return g;
@@ -152,7 +158,7 @@ function winterDirectPlan_(input,groups,conditional,overwrite){
 function winterDirectSignature_(p){return winterDirectHash_(JSON.stringify(p.changes.map(g=>[g.school,g.date,g.slot,g.row,g.col,g.oldValue,g.name])));}
 function winterDirectPage_(title,message,js){
   const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-  return HtmlService.createHtmlOutput('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base target="_top"><style>body{font:16px system-ui,sans-serif;background:#eef4ff;color:#17324d;margin:0;padding:24px}main{max-width:720px;margin:auto;background:white;border-radius:16px;padding:24px;box-shadow:0 8px 25px #17324d20}h1{font-size:24px}pre{white-space:pre-wrap;font:inherit;line-height:1.7}button,a{display:inline-block;padding:12px 18px;border-radius:8px;font:inherit;font-weight:700}button{border:0;background:#1555bc;color:white;cursor:pointer}button:disabled{opacity:.6}a{color:#1555bc}#result{white-space:pre-wrap}</style></head><body><main><h1>'+esc(title)+'</h1><pre>'+esc(message)+'</pre>'+(js?'<button id="apply">担当欄へ反映する</button><p id="result" role="status"></p>':'')+'<a href="'+WINTER_ADMIN_URL+'">管理者画面へ戻る</a></main>'+(js?'<script>'+js+'</script>':'')+'</body></html>').setTitle(title);
+  return HtmlService.createHtmlOutput('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base target="_top"><style>body{font:16px system-ui,sans-serif;background:#eef4ff;color:#17324d;margin:0;padding:24px}main{max-width:720px;margin:auto;background:white;border-radius:16px;padding:24px;box-shadow:0 8px 25px #17324d20}h1{font-size:24px}pre{white-space:pre-wrap;font:inherit;line-height:1.7}button,a{display:inline-block;padding:12px 18px;border-radius:8px;font:inherit;font-weight:700}button{border:0;background:#1555bc;color:white;cursor:pointer}button:disabled{opacity:.6}button.done:disabled{opacity:1;background:#166534;color:#fff}button.failed:disabled{opacity:1;background:#b91c1c;color:#fff}#result.done{font-weight:800;color:#166534}#result.failed{font-weight:800;color:#b91c1c}a{color:#1555bc}#result{white-space:pre-wrap}</style></head><body><main><h1>'+esc(title)+'</h1><pre>'+esc(message)+'</pre>'+(js?'<button id="apply">担当欄へ反映する</button><p id="result" role="status"></p>':'')+'<a href="'+WINTER_ADMIN_URL+'">管理者画面へ戻る</a></main>'+(js?'<script>'+js+'</script>':'')+'</body></html>').setTitle(title);
 }
 function doGet(){return winterDirectPage_('冬休み時間割 一括入力','管理者画面の「時間割へ一括入力」から開いてください。','');}
 function doPost(e){
@@ -168,7 +174,7 @@ function doPost(e){
     const examples=plan.changes.slice(0,20).map(g=>g.school+' '+g.date+' '+WINTER_SLOTS[g.slot]+' '+(g.oldValue?g.oldValue+' → ':'')+(g.name||'（空欄）')).join('\n');
     const message=totals+'\n既存担当の書き換え：'+plan.updated+'件\n回答変更による旧担当解除：'+plan.cleared+'件\n既存担当を保持：'+plan.kept+'件\n未割当の授業枠：'+plan.shortages.length+'件\n△：'+plan.conditional+'件\n結合未確認のため除外：'+read.warnings.length+'行\n\n入力例（最大20件）\n'+examples+'\n\n生徒がいない時間帯も入力対象です。科目適性は別途確認してください。';
     const safe=v=>JSON.stringify(v).replace(/</g,'\\u003c').replace(/>/g,'\\u003e').replace(/&/g,'\\u0026');
-    const js='const payload='+safe(raw)+',conditional='+JSON.stringify(yes)+',overwrite='+JSON.stringify(overwrite)+',nonce='+safe(nonce)+';const b=document.getElementById("apply"),r=document.getElementById("result");b.onclick=()=>{b.disabled=true;r.textContent="反映中…";google.script.run.withSuccessHandler(v=>{r.textContent=v;b.textContent="処理完了";}).withFailureHandler(e=>{r.textContent="反映できませんでした。"+e.message;b.textContent="管理者画面から再実行してください";}).winterDirectApply(payload,conditional,overwrite,nonce);};';
+    const js='const payload='+safe(raw)+',conditional='+JSON.stringify(yes)+',overwrite='+JSON.stringify(overwrite)+',nonce='+safe(nonce)+';const b=document.getElementById("apply"),r=document.getElementById("result");b.onclick=()=>{b.disabled=true;r.textContent="反映中…";google.script.run.withSuccessHandler(v=>{r.textContent=v;b.textContent="✓ 処理完了";b.classList.add("done");r.classList.add("done");}).withFailureHandler(e=>{r.textContent="反映できませんでした。"+e.message;b.textContent="管理者画面から再実行してください";b.classList.add("failed");r.classList.add("failed");}).winterDirectApply(payload,conditional,overwrite,nonce);};';
     return winterDirectPage_('冬休み時間割への一括入力確認',message,js);
   }catch(e){return winterDirectPage_('一括入力できません',String(e.message||e),'');}
 }
@@ -191,6 +197,7 @@ function winterDirectApply(raw,conditional,overwrite,nonce){
     }
     SpreadsheetApp.flush();
     const verified=written.filter(g=>g.sh.getRange(g.row,g.col).getDisplayValue()===g.name).length;
+    if(verified!==again.changes.length)throw new Error('予定 '+again.changes.length+'件のうち '+verified+'件のみ確認できました。管理者画面で再確認してください。');
     return verified+'件の担当欄の更新を確認しました。\n未割当：'+again.shortages.length+'件。';
   }finally{lock.releaseLock();}
 }
