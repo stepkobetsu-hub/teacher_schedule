@@ -138,6 +138,11 @@ input[type=file]{font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radi
 .authCard h2{margin:0 0 10px;color:#1565c0}.authCard p{line-height:1.6;color:#475569}
 .authCard input{width:100%;margin:8px 0}.adminLogout{position:absolute;right:18px;top:17px;background:#fff;color:#1565c0}
 
+
+@keyframes adminSavePulse{0%,100%{background:#c62828;box-shadow:0 0 0 0 #c6282844}50%{background:#ef5350;box-shadow:0 0 0 5px #c6282844}}
+#adminEditAvailability.dirty{color:#fff;background:#c62828;animation:adminSavePulse 1.4s ease-in-out infinite;min-height:48px;font-size:16px}
+@media(prefers-reduced-motion:reduce){#adminEditAvailability.dirty{animation:none;outline:3px solid #c62828;outline-offset:3px}}
+.adminSlotEdit.pending{outline:2px solid #c62828;outline-offset:1px}
 </style>
 </head>
 <body>
@@ -235,8 +240,8 @@ input[type=file]{font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radi
     <h2>先生別一覧</h2>
     <div class="row noPrint">
       <button id="reloadTeachers" class="gray" type="button">再読み込み</button>
-      <button id="adminEditAvailability" class="blue" type="button">講師の回答を変更する</button>
-      <span id="adminEditHint" class="noPrint" style="display:none;font-weight:800;color:#9a3412">編集モード：各枠をクリック（空欄→○→△→空欄）。締切後も変更できます。</span>
+      <button id="adminEditAvailability" class="blue" type="button">講師の回答を変更する</button><button id="discardAdminEdits" class="gray" type="button" style="display:none">未保存の変更を取り消す</button>
+      <span id="adminEditHint" class="noPrint" style="display:none;font-weight:800;color:#9a3412">編集モード：各枠をクリック（空欄→○→△→空欄）。変更後は赤い保存ボタンを押してください。</span>
       <button id="selectDisplayBtn" class="blue" type="button">表示する先生を選択</button>
       <button id="printBtn" class="gray" type="button">印刷する先生を選択</button>
       <button id="transferScheduleBtn" class="orange" type="button" style="min-height:72px;padding:16px 30px;font-size:19px;line-height:1.2">時間割へ一括入力</button><div style="display:flex;flex-direction:column;gap:8px"><label style="font-weight:900"><input id="includeConditionalTeachers" type="checkbox" checked>△も仮入力する</label><label style="font-weight:900"><input id="overwriteTeachers" type="checkbox" checked>最新回答で担当欄を更新</label></div><a class="blue" style="display:inline-block;text-decoration:none;padding:12px;border-radius:9px;color:white;font-weight:bold" href="https://docs.google.com/spreadsheets/d/1a20-wWWmTgzXDR7J0cO2VNZUWE9o171GcO-708mLjnA/edit?gid=2026112901#gid=2026112901" target="_blank" rel="noopener noreferrer">神領時間割を開く</a><a class="blue" style="display:inline-block;text-decoration:none;padding:12px;border-radius:9px;color:white;font-weight:bold" href="https://docs.google.com/spreadsheets/d/1a20-wWWmTgzXDR7J0cO2VNZUWE9o171GcO-708mLjnA/edit?gid=2026112902#gid=2026112902" target="_blank" rel="noopener noreferrer">大手町時間割を開く</a><button id="csvScheduleBtn" class="gray" type="button">CSV出力</button>
@@ -363,6 +368,7 @@ let slotConfig = [];
 let teachers = [];
 let availability = [];
 let adminEditMode=false, adminAvailabilityBusy=false;
+const adminPending=new Map();
 let selectedTeacherCodes = [];
 let selectMode = 'display';
 
@@ -568,6 +574,7 @@ async function rest(path, options={}){
 }
 
 function setSchool(s){
+  if(s!==school&&!canLeaveAdminEdits())return;
   school=s;
   restoreDisplaySelection();
   $('schoolS').classList.toggle('active',s==='神領');
@@ -577,6 +584,7 @@ function setSchool(s){
 }
 
 function setTab(t){
+  if(t!==tab&&!canLeaveAdminEdits())return;
   tab=t;
   $('tabSlots').classList.toggle('active',t==='slots');
   $('tabTeachers').classList.toggle('active',t==='teachers');
@@ -863,8 +871,9 @@ function renderTeachers(){
         if(closed||!d.slots[i]){
           h+='<td>ー</td>';
         }else{
-          const row=availability.find(a=>a.teacher_code===t.code&&a.date===d.date&&Number(a.slot_index)===i);
-          h+=adminEditMode?'<td><button type="button" class="adminSlotEdit" data-code="'+escapeHtml(String(t.code))+'" data-date="'+escapeHtml(d.date)+'" data-slot="'+i+'" style="min-width:46px;background:#fff7ed;border:1px solid #fdba74;color:#111827">'+(row?row.value:'－')+'</button></td>':'<td>'+markHtml(row?row.value:'')+'</td>';
+          const row=availability.find(a=>String(a.teacher_code)===String(t.code)&&a.date===d.date&&Number(a.slot_index)===i);
+          const draft=adminPending.get(adminSlotKey(school,t.code,d.date,i));const shown=draft?draft.next:(row?row.value:'');
+          h+=adminEditMode?'<td><button type="button" class="adminSlotEdit '+(draft?'pending':'')+'" data-code="'+escapeHtml(String(t.code))+'" data-date="'+escapeHtml(d.date)+'" data-slot="'+i+'" style="min-width:46px;background:#fff7ed;border:1px solid #fdba74;color:#111827">'+(shown||'－')+'</button></td>':'<td>'+markHtml(shown)+'</td>';
         }
       }
 
@@ -879,31 +888,67 @@ function renderTeachers(){
 }
 
 
-function setAdminEditMode(enabled){
-  adminEditMode=enabled;
-  $('adminEditAvailability').textContent=enabled?'回答の編集を終了':'講師の回答を変更する';
-  $('adminEditHint').style.display=enabled?'':'none';
-  renderTeachers();
+function adminSlotKey(s,code,date,slot){return [s,String(code),date,Number(slot)].join('|');}
+function canLeaveAdminEdits(){
+  if(adminAvailabilityBusy){alert('保存処理中です。完了までお待ちください。');return false;}
+  if(adminPending.size){alert('未保存の変更があります。赤い「回答の変更を保存」を押してください。');return false;}
+  return true;
 }
-async function adminChangeAvailability(button){
+function updateAdminEditButton(){
+  const b=$('adminEditAvailability'),dirty=adminPending.size>0;
+  b.classList.toggle('dirty',dirty);
+  b.disabled=adminAvailabilityBusy;
+  $('discardAdminEdits').style.display=dirty?'':'none';
+  $('discardAdminEdits').disabled=adminAvailabilityBusy;
+  b.textContent=adminAvailabilityBusy?'保存中…':dirty?'回答の変更を保存（'+adminPending.size+'件）':adminEditMode?'回答の編集を終了':'講師の回答を変更する';
+  $('adminEditHint').style.display=adminEditMode?'':'none';
+}
+function setAdminEditMode(enabled){
+  if(!enabled&&!canLeaveAdminEdits())return;
+  adminEditMode=enabled;updateAdminEditButton();renderTeachers();
+}
+function adminChangeAvailability(button){
   if(!adminEditMode||adminAvailabilityBusy)return;
   const selectedSchool=school,code=String(button.dataset.code),date=String(button.dataset.date),slot=Number(button.dataset.slot);
   const t=teachers.find(x=>String(x.code)===code),d=slotConfig.find(x=>x.date===date);
   if(!t||!d||!d.slots[slot])return;
-  const filter='school=eq.'+encodeURIComponent(selectedSchool)+'&teacher_code=eq.'+encodeURIComponent(code)+'&date=eq.'+encodeURIComponent(date)+'&slot_index=eq.'+slot;
-  adminAvailabilityBusy=true;button.disabled=true;
+  const key=adminSlotKey(selectedSchool,code,date,slot);
+  const old=availability.find(a=>String(a.teacher_code)===code&&a.date===date&&Number(a.slot_index)===slot);
+  const draft=adminPending.get(key),before=draft?draft.before:(old?.value||''),current=draft?draft.next:before;
+  const next=current===''?'○':current==='○'?'△':'';
+  if(next===before)adminPending.delete(key);
+  else adminPending.set(key,{school:selectedSchool,code,name:t.name,date,slot,before,next});
+  button.textContent=next||'－';button.classList.toggle('pending',adminPending.has(key));
+  updateAdminEditButton();
+  if(adminPending.size)msg('teachersMsg','未保存の変更が '+adminPending.size+' 件あります。赤い保存ボタンを押してください。',false);
+  else msg('teachersMsg','未保存の変更はありません。',true);
+}
+async function saveAdminAvailability(){
+  if(adminAvailabilityBusy||!adminPending.size)return;
+  if(!confirm(adminPending.size+'件の回答の変更を保存しますか？'))return;
+  adminAvailabilityBusy=true;updateAdminEditButton();
+  const saved=[];
   try{
-    const old=await rest('winter_2026_availability?select=value&'+filter);
-    const before=old[0]?.value||'',next=before===''?'○':before==='○'?'△':'';
-    if(!confirm(t.name+'先生 '+selectedSchool+'校 '+date+' '+timeShort[slot]+'： '+(before||'空欄')+' → '+(next||'空欄')+' に変更しますか？'))return;
-    if(next){
-      await rest('winter_2026_availability?on_conflict=school,teacher_code,date,slot_index',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=representation'},body:JSON.stringify({school:selectedSchool,teacher_code:code,teacher_name:t.name,date,slot_index:slot,value:next})});
-    }else await rest('winter_2026_availability?'+filter,{method:'DELETE'});
-    const check=await rest('winter_2026_availability?select=value&'+filter);
-    if((check[0]?.value||'')!==next)throw new Error('保存結果が一致しません。');
-    if(school===selectedSchool&&tab==='teachers'){await loadTeachersView();msg('teachersMsg','管理者による変更を保存しました。',true);}
-  }catch(e){msg('teachersMsg','変更できません：'+(e.message||String(e)),false);}
-  finally{adminAvailabilityBusy=false;button.disabled=false;}
+    for(const [key,d] of Array.from(adminPending.entries())){
+      const filter='school=eq.'+encodeURIComponent(d.school)+'&teacher_code=eq.'+encodeURIComponent(d.code)+'&date=eq.'+encodeURIComponent(d.date)+'&slot_index=eq.'+d.slot;
+      const old=await rest('winter_2026_availability?select=value&'+filter);
+      const actual=old[0]?.value||'';
+      if(actual!==d.before&&actual!==d.next)throw new Error(d.name+'先生 '+d.date+' の回答が別の画面で変更されました。現在の未保存内容を確認してください。');
+      if(actual!==d.next){
+        if(d.next)await rest('winter_2026_availability?on_conflict=school,teacher_code,date,slot_index',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=representation'},body:JSON.stringify({school:d.school,teacher_code:d.code,teacher_name:d.name,date:d.date,slot_index:d.slot,value:d.next})});
+        else await rest('winter_2026_availability?'+filter,{method:'DELETE'});
+      }
+      const check=await rest('winter_2026_availability?select=value&'+filter);
+      if((check[0]?.value||'')!==d.next)throw new Error('保存結果が一致しません。');
+      adminPending.delete(key);saved.push(d);
+      availability=availability.filter(a=>!(String(a.teacher_code)===d.code&&a.date===d.date&&Number(a.slot_index)===d.slot));
+      if(d.next)availability.push({school:d.school,teacher_code:d.code,date:d.date,slot_index:d.slot,value:d.next});
+    }
+    adminEditMode=false;
+    await loadTeachersView();
+    msg('teachersMsg',saved.length+'件の回答の変更を保存しました。講師アプリにも反映されます。',true);
+  }catch(e){renderTeachers();msg('teachersMsg','保存できなかった変更があります。'+(e.message||String(e))+'（保存済み：'+saved.length+'件、未保存：'+adminPending.size+'件）',false);}
+  finally{adminAvailabilityBusy=false;updateAdminEditButton();}
 }
 
 async function loadStatusView(){
@@ -1423,6 +1468,7 @@ async function downloadScheduleCsv(){
   }catch(e){msg(id,'CSV出力できません。\n'+(e.message||String(e)),false);}
 }
 async function bulkWriteSchedule(){
+  if(!canLeaveAdminEdits())return;
   const id=tab==='status'?'statusMsg':'teachersMsg';
   try{
     msg(id,'両校舎の有効講師データを集計中...',true);
@@ -1670,11 +1716,13 @@ $('reloadDeadline').onclick=()=>loadDeadline(true);
 $('saveDeadline').onclick=saveDeadline;
 $('deadlineDate').onchange=updateDeadlineLabel;
 $('deadlineDisplayBtn').onclick=openDeadlinePicker;
-$('reloadTeachers').onclick=loadTeachersView;
+$('reloadTeachers').onclick=()=>{if(canLeaveAdminEdits())loadTeachersView();};
 $('selectDisplayBtn').onclick=()=>openTeacherSelect('display');
 $('printBtn').onclick=()=>openTeacherSelect('print');
 $('transferScheduleBtn').onclick=bulkWriteSchedule;
-$('adminEditAvailability').onclick=()=>setAdminEditMode(!adminEditMode);
+$('adminEditAvailability').onclick=()=>{if(adminPending.size)saveAdminAvailability();else setAdminEditMode(!adminEditMode);};
+$('discardAdminEdits').onclick=async()=>{if(adminAvailabilityBusy||!adminPending.size||!confirm('未保存の変更だけを取り消しますか？'))return;adminPending.clear();adminEditMode=false;updateAdminEditButton();await loadTeachersView();};
+window.addEventListener('beforeunload',e=>{if(adminPending.size){e.preventDefault();e.returnValue='';}});
 $('teachersArea').addEventListener('click',e=>{const b=e.target.closest('.adminSlotEdit');if(b)adminChangeAvailability(b);});
 $('csvScheduleBtn').onclick=downloadScheduleCsv;
 $('csvScheduleFromStatusBtn').onclick=downloadScheduleCsv;
