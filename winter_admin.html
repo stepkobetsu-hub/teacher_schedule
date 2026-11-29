@@ -229,7 +229,7 @@ input[type=file]{font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radi
       <button id="reloadTeachers" class="gray" type="button">再読み込み</button>
       <button id="selectDisplayBtn" class="blue" type="button">表示する先生を選択</button>
       <button id="printBtn" class="gray" type="button">印刷する先生を選択</button>
-      <button id="transferScheduleBtn" class="orange" type="button">時間割へ一括入力</button><label style="font-weight:900"><input id="includeConditionalTeachers" type="checkbox">△も仮入力する</label><button id="csvScheduleBtn" class="gray" type="button">CSV出力</button>
+      <button id="transferScheduleBtn" class="orange" type="button" style="min-height:72px;padding:16px 30px;font-size:19px;line-height:1.2">時間割へ一括入力</button><div style="display:flex;flex-direction:column;gap:8px"><label style="font-weight:900"><input id="includeConditionalTeachers" type="checkbox" checked>△も仮入力する</label><label style="font-weight:900"><input id="overwriteTeachers" type="checkbox" checked>最新回答で担当欄を更新</label></div><a class="blue" style="display:inline-block;text-decoration:none;padding:12px;border-radius:9px;color:white;font-weight:bold" href="https://docs.google.com/spreadsheets/d/1a20-wWWmTgzXDR7J0cO2VNZUWE9o171GcO-708mLjnA/edit?gid=2026112901#gid=2026112901" target="_blank" rel="noopener noreferrer">神領時間割を開く</a><a class="blue" style="display:inline-block;text-decoration:none;padding:12px;border-radius:9px;color:white;font-weight:bold" href="https://docs.google.com/spreadsheets/d/1a20-wWWmTgzXDR7J0cO2VNZUWE9o171GcO-708mLjnA/edit?gid=2026112902#gid=2026112902" target="_blank" rel="noopener noreferrer">大手町時間割を開く</a><button id="csvScheduleBtn" class="gray" type="button">CSV出力</button>
     </div>
     <div id="teachersArea"></div>
     <div id="teachersMsg" class="msg"></div>
@@ -241,7 +241,7 @@ input[type=file]{font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radi
     <div class="row noPrint">
       <button id="reloadStatus" class="gray" type="button">再読み込み</button>
       <button id="printStatus" class="gray" type="button">印刷する</button>
-      <button id="transferScheduleFromStatusBtn" class="orange" type="button">時間割へ一括入力</button><label style="font-weight:900"><input id="includeConditionalStatus" type="checkbox">△も仮入力する</label><button id="csvScheduleFromStatusBtn" class="gray" type="button">CSV出力</button>
+      <button id="transferScheduleFromStatusBtn" class="orange" type="button" style="min-height:72px;padding:16px 30px;font-size:19px;line-height:1.2">時間割へ一括入力</button><div style="display:flex;flex-direction:column;gap:8px"><label style="font-weight:900"><input id="includeConditionalStatus" type="checkbox" checked>△も仮入力する</label><label style="font-weight:900"><input id="overwriteStatus" type="checkbox" checked>最新回答で担当欄を更新</label></div><a class="blue" style="display:inline-block;text-decoration:none;padding:12px;border-radius:9px;color:white;font-weight:bold" href="https://docs.google.com/spreadsheets/d/1a20-wWWmTgzXDR7J0cO2VNZUWE9o171GcO-708mLjnA/edit?gid=2026112901#gid=2026112901" target="_blank" rel="noopener noreferrer">神領時間割を開く</a><a class="blue" style="display:inline-block;text-decoration:none;padding:12px;border-radius:9px;color:white;font-weight:bold" href="https://docs.google.com/spreadsheets/d/1a20-wWWmTgzXDR7J0cO2VNZUWE9o171GcO-708mLjnA/edit?gid=2026112902#gid=2026112902" target="_blank" rel="noopener noreferrer">大手町時間割を開く</a><button id="csvScheduleFromStatusBtn" class="gray" type="button">CSV出力</button>
     </div>
     <div id="statusArea"></div>
     <div id="statusMsg" class="msg"></div>
@@ -1401,9 +1401,10 @@ async function bulkWriteSchedule(){
     if(!entries.length){msg(id,'出勤可能日の回答がまだありません。',false);return;}
     const payload=JSON.stringify({version:'STEP_WINTER_2026_V1',entries});
     const conditional=$((tab==='status')?'includeConditionalStatus':'includeConditionalTeachers')?.checked===true;
+    const overwrite=$((tab==='status')?'overwriteStatus':'overwriteTeachers')?.checked===true;
     const form=document.createElement('form');
     form.method='POST';form.action="https://script.google.com/macros/s/AKfycbwDIU8fJYPuZK-9rpP0judLF8i25Plkq2MzGH61v5T2ViEym53vAzKTh5I_G2BaOa-5rQ/exec";form.target='_self';
-    for(const [name,value] of Object.entries({payload,conditional:conditional?'1':'0'})){
+    for(const [name,value] of Object.entries({payload,conditional:conditional?'1':'0',overwrite:overwrite?'1':'0'})){
       const field=document.createElement('input');field.type='hidden';field.name=name;field.value=value;form.append(field);
     }
     document.body.append(form);
