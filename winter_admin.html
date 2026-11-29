@@ -1,0 +1,1638 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>冬休み出勤管理 Supabase Ver.3.3.2</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Noto Sans JP",sans-serif;background:#eef3fb;color:#111827}
+.header{background:linear-gradient(135deg,#1565c0,#42a5f5);color:#fff;padding:18px 22px}
+.header h1{margin:0;font-size:22px}
+.header small{font-size:12px;margin-left:4px}
+.header p{margin:6px 0 0;font-size:12px}
+.wrap{max-width:1180px;margin:0 auto;padding:16px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}
+button{border:0;border-radius:9px;padding:10px 15px;font-weight:800;cursor:pointer}
+.school,.tab{background:#e5e7eb;color:#111827}
+.school.active,.tab.active{background:#1565c0;color:#fff}
+.primary{background:#2e7d32;color:#fff}
+.blue{background:#1565c0;color:#fff}
+.gray{background:#607d8b;color:#fff}
+.orange{background:#e65100;color:#fff}
+.red{background:#e53935;color:#fff}
+.big{font-size:17px;padding:14px 30px;min-width:230px}
+.card{background:#fff;border-radius:14px;padding:18px;margin:14px 0;box-shadow:0 10px 24px rgba(15,23,42,.08)}
+.hidden{display:none}
+input[type=date],input[type=text]{font-size:16px;padding:9px;border:1px solid #cbd5e1;border-radius:8px}
+input[type=checkbox]{width:18px;height:18px}
+.tableWrap{overflow:auto;max-height:none}
+table{border-collapse:collapse;width:100%;min-width:840px;background:#fff}
+th{background:#374151;color:#fff;padding:8px 5px;font-size:12px;white-space:nowrap;position:sticky;top:0;z-index:2}
+td{border:1px solid #e5e7eb;text-align:center;padding:5px 4px;font-size:12px}
+td.date{font-weight:900;text-align:left;white-space:nowrap;min-width:145px}
+td.actions{min-width:210px}
+.closed td:not(.date):not(.actions){background:#f3f4f6;color:#555}
+.msg{display:none;margin-top:10px;padding:12px;border-radius:10px;font-weight:800;white-space:pre-wrap;line-height:1.5}
+.msg.ok{display:block;background:#ecfdf5;border:1px solid #a7f3d0;color:#166534}
+.msg.err{display:block;background:#fff7ed;border:1px solid #fed7aa;color:#8a3a1c}
+.teacherCard{border:1px solid #e5e7eb;border-radius:12px;margin:12px 0;overflow:hidden;background:#fff}
+.teacherTitle{background:#374151;color:#fff;font-weight:900;padding:9px 12px}
+.markIcon{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:7px;margin:0 auto}
+.markIcon.on{background:#2563eb}
+.markIcon.tri{background:#f97316}
+.markIcon.on::before{content:"";width:12px;height:12px;border:2px solid #fff;border-radius:50%}
+.markIcon.tri::before{content:"";width:0;height:0;border-left:9px solid transparent;border-right:9px solid transparent;border-bottom:17px solid #fff}
+.popup{display:none;position:fixed;inset:0;background:rgba(0,0,0,.25);z-index:100;align-items:center;justify-content:center}
+.popupBox{background:#fff;border-radius:18px;padding:32px 42px;font-size:24px;font-weight:900;color:#166534;box-shadow:0 20px 50px rgba(0,0,0,.25)}
+.small{font-size:12px;color:#64748b;text-align:center;margin-top:18px}
+@media print{
+  .header,.tabs,.schools,.noPrint,.popup,.msg,.small{display:none!important}
+  body{background:#fff;color:#000}
+  .wrap{max-width:none;padding:0}
+  .card{box-shadow:none;border:0;padding:0;margin:0}
+  .teacherCard{break-inside:avoid;border:1px solid #000;border-radius:0}
+  .teacherTitle{background:#fff;color:#000;border-bottom:1px solid #000}
+  table{min-width:0;width:100%;table-layout:fixed}
+  th,td{border:1px solid #000!important;color:#000!important;background:#fff!important;font-size:10px!important;padding:4px 2px!important}
+  th{position:static!important}
+  td.date{font-size:9px!important}
+  .markIcon{background:#fff!important;color:#000!important;width:auto;height:auto}
+  .markIcon::before{display:none!important}
+  .markIcon.on::after{content:"○"}
+  .markIcon.tri::after{content:"△"}
+  @page{size:A4 portrait;margin:8mm}
+}
+
+/* teacher select modal */
+.modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:500;align-items:center;justify-content:center;padding:16px}
+.modalBox{background:#fff;border-radius:16px;width:100%;max-width:560px;max-height:82vh;overflow:auto;padding:18px;box-shadow:0 20px 50px rgba(0,0,0,.25)}
+.teacherSearch{display:block;width:100%;min-width:0;margin:10px 0 6px;padding:11px 12px!important}
+.teacherChecks label{display:block;padding:8px 4px;border-bottom:1px solid #eee;font-weight:800}
+.teacherChecks label[hidden]{display:none}
+.teacherChecks input{width:18px;height:18px;margin-right:8px}
+.teacherNoResults{display:none;padding:20px 8px;text-align:center;color:#64748b;font-weight:800}
+.selectSummary{font-weight:900;color:#1565c0;margin:8px 0}
+@media(max-width:600px){
+  .modal{padding:8px}
+  .modalBox{padding:14px;max-height:92vh}
+  .teacherSearch{font-size:16px;width:100%}
+}
+@media print{
+  .teacherCard{page-break-after:always;break-after:page}
+  .teacherCard:last-child{page-break-after:auto;break-after:auto}
+  .teacherTitle{font-size:15px!important}
+  td.date{font-size:11px!important}
+  .markIcon{transform:scale(1.15)}
+}
+
+
+.statusCards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:12px 0}
+.statusCard{background:#eff6ff;border:1px solid #bfdbfe;border-radius:14px;padding:16px;text-align:center;font-weight:900}
+.statusNum{font-size:34px;color:#1565c0;margin-top:6px}
+.statusNote{background:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;padding:12px 14px;margin:10px 0 18px;font-weight:900;color:#334155;line-height:1.7}
+.statusTable{margin-top:12px}
+.loadingInline{display:inline-block;margin-left:10px;font-weight:900;color:#1565c0}
+button:disabled{opacity:.55;cursor:not-allowed}
+@media(max-width:700px){.statusCards{grid-template-columns:1fr}}
+
+.deadlinePanel{margin-left:auto;background:linear-gradient(135deg,#fff7ed,#ffffff);border:2px solid #f97316;border-radius:16px;padding:8px 12px;box-shadow:0 8px 20px rgba(249,115,22,.14);min-width:760px;max-width:980px}
+.deadlinePanelTop{display:flex;align-items:center;gap:10px;flex-wrap:nowrap}
+.deadlinePanelTitle{font-weight:950;color:#9a3412;font-size:15px;white-space:nowrap;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.deadlineSchoolBadge{display:inline-flex;align-items:center;justify-content:center;border:2px solid #1565c0;background:#eff6ff;color:#1565c0;border-radius:12px;padding:6px 14px;font-size:22px;font-weight:950;line-height:1}
+.deadlineSchoolBadge.ote{border-color:#7c3aed;background:#f5f3ff;color:#6d28d9}
+.deadlineTitleText{font-size:15px;color:#9a3412;font-weight:950}
+.deadlinePanelBody{display:flex;gap:10px;align-items:center;flex:1;min-width:0}
+.deadlineDisplay{display:block;flex:0 0 250px;border:2px solid #1565c0;background:#fff;color:#1565c0;border-radius:12px;font-size:24px;font-weight:950;padding:6px 14px;text-align:center;min-height:42px;letter-spacing:.02em;white-space:nowrap}
+.deadlineDisplay:hover{background:#eff6ff}
+.deadlinePanel .deadlineActions{display:flex;gap:8px;align-items:center;white-space:nowrap}
+.deadlinePanel .deadlineActions button{padding:9px 14px;white-space:nowrap}
+.deadlinePanel input[type=date]{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px}
+.deadlineNote{font-size:11px;color:#8a3a1c;font-weight:800;margin-top:3px;text-align:right}
+.compactMsg{font-size:13px!important;padding:9px 12px!important;margin:8px 0 0!important;border-radius:10px!important;line-height:1.35!important;text-align:left!important;min-height:0}
+.slotSaveBox{margin-left:auto;min-width:340px;display:flex;flex-direction:column;align-items:stretch;gap:4px}
+.slotSaveButtons{display:flex;gap:10px;justify-content:flex-end;align-items:center}
+.slotSaveButtons .big{min-width:230px}
+@media(max-width:1000px){.deadlinePanel{min-width:100%;max-width:none;margin-left:0}.deadlinePanelTop{display:block}.deadlinePanelTitle{margin-bottom:6px}.deadlinePanelBody{min-width:0}.deadlineDisplay{flex:1 1 auto}.slotSaveBox{margin-left:0;width:100%}}
+@media(max-width:760px){.deadlinePanelBody{flex-direction:column;align-items:stretch}.deadlinePanel .deadlineActions{justify-content:stretch}.deadlinePanel .deadlineActions button{flex:1}.deadlineDisplay{font-size:20px}}
+
+
+
+.inactiveRow{background:#f8fafc;color:#94a3b8}
+.statusBadge{display:inline-block;border-radius:999px;padding:4px 10px;font-weight:900;font-size:12px}
+.statusBadge.on{background:#dcfce7;color:#166534;border:1px solid #86efac}
+.statusBadge.off{background:#fee2e2;color:#991b1b;border:1px solid #fecaca}
+.toggleBtn{min-width:92px;padding:7px 10px;border-radius:999px;font-size:12px}
+
+.backupBox{background:#f8fafc;border:1px solid #cbd5e1;border-radius:14px;padding:14px;margin:12px 0}
+.backupBox h3{margin:0 0 8px;color:#1565c0}
+.backupList{font-size:13px;line-height:1.7;color:#475569}
+input[type=file]{font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff}
+.authGate{position:fixed;inset:0;z-index:1000;background:#eef3fb;display:flex;align-items:center;justify-content:center;padding:20px}
+.authGate.hidden{display:none}
+.authCard{width:min(460px,100%);background:#fff;border-radius:16px;padding:24px;box-shadow:0 20px 50px rgba(15,23,42,.18)}
+.authCard h2{margin:0 0 10px;color:#1565c0}.authCard p{line-height:1.6;color:#475569}
+.authCard input{width:100%;margin:8px 0}.adminLogout{position:absolute;right:18px;top:17px;background:#fff;color:#1565c0}
+
+</style>
+</head>
+<body>
+<div class="header">
+  <h1>冬休み出勤管理 <small>Supabase Ver.3.3.2</small></h1>
+  <p>個別指導ステップ｜2026冬期講習｜12月6日（日）締切</p>
+</div>
+<button id="adminLogout" class="adminLogout hidden noPrint" type="button">ログアウト</button>
+
+<div id="authGate" class="authGate hidden">
+  <div class="authCard">
+    <h2>STEPスタッフログインが必要です。</h2>
+    <p>STEP資産管理で共通ログインしてから、管理者向けアプリを開いてください。</p>
+    <a class="blue" href="https://stepkobetsu-hub.github.io/step-system-registry/" style="display:inline-block;text-decoration:none">STEP資産管理へ戻る</a>
+    <div id="authMsg" class="msg"></div>
+  </div>
+</div>
+
+<div id="adminApp" class="wrap hidden">
+  <div class="row schools noPrint">
+    <button id="schoolS" class="school active" type="button">神領校</button>
+    <button id="schoolO" class="school" type="button">大手町校</button>
+  </div>
+
+  <div class="row tabs noPrint">
+    <button id="tabSlots" class="tab active" type="button">授業枠設定</button>
+    <button id="tabTeachers" class="tab" type="button">先生別一覧</button>
+    <button id="tabStatus" class="tab" type="button">提出状況一覧</button>
+    <button id="tabTeacherMaster" class="tab" type="button">講師登録</button>
+    <button id="tabBackup" class="tab" type="button">バックアップ</button>
+  </div>
+
+  <section id="viewSlots" class="card">
+    <div class="row" style="align-items:flex-start">
+      <div>
+        <h2 style="text-align:left;margin:0 0 6px">授業枠設定</h2>
+        <p style="margin:0 0 8px">ここで作った日付・時間帯が、講師アプリ・先生別一覧・印刷の基準になります。</p>
+      </div>
+      <div class="deadlinePanel noPrint">
+        <div class="deadlinePanelTop">
+          <div id="deadlineSchoolLabel" class="deadlinePanelTitle"><span class="deadlineSchoolBadge">神領校</span><span class="deadlineTitleText">講師出勤日提出：締切日</span></div>
+          <div class="deadlinePanelBody">
+            <button id="deadlineDisplayBtn" class="deadlineDisplay" type="button">締切日を選択</button>
+            <input id="deadlineDate" type="date">
+            <div class="deadlineActions">
+              <button id="saveDeadline" class="primary" type="button">締切日を保存</button>
+              <button id="reloadDeadline" class="gray" type="button">再読込</button>
+            </div>
+          </div>
+        </div>
+        <div class="deadlineNote">日付部分をクリックすると変更できます。</div>
+      </div>
+    </div>
+
+    <div class="row noPrint">
+      <b>期間設定</b>
+      <input id="rangeStart" type="date"> <span>〜</span> <input id="rangeEnd" type="date">
+      <button id="makeRange" class="gray" type="button">期間の枠を作成</button>
+    </div>
+
+    <div class="row noPrint">
+      <b>授業日の追加</b>
+      <input id="singleDate" type="date">
+      <button id="addDay" class="blue" type="button">授業日を追加</button>
+      <div class="slotSaveBox">
+        <div class="slotSaveButtons">
+          <button id="saveSlots" class="primary big" type="button">保存する</button>
+          <button id="reloadSlots" class="gray" type="button">再読み込み</button>
+        </div>
+        <div id="slotsMsg" class="msg compactMsg"></div>
+      </div>
+    </div>
+
+    <div class="row noPrint" style="background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;padding:10px">
+      <b>他校の授業枠をコピー</b>
+      <span>コピー元</span>
+      <select id="copySlotsSource" style="font-size:16px;padding:9px;border:1px solid #cbd5e1;border-radius:8px">
+        <option value="">-</option>
+        <option value="神領">神領校</option>
+        <option value="大手町">大手町校</option>
+      </select>
+      <button id="copySlotsFromSchool" class="orange" type="button">他校の内容をコピーして上書き</button>
+      <span style="font-size:13px;color:#8a3a1c;font-weight:800">※現在表示中の校舎の授業枠は全て上書きされます。</span>
+    </div>
+
+    <div id="slotsArea" class="tableWrap"></div>
+  </section>
+
+
+  <section id="viewTeachers" class="card hidden">
+    <h2>先生別一覧</h2>
+    <div class="row noPrint">
+      <button id="reloadTeachers" class="gray" type="button">再読み込み</button>
+      <button id="selectDisplayBtn" class="blue" type="button">表示する先生を選択</button>
+      <button id="printBtn" class="gray" type="button">印刷する先生を選択</button>
+      <button id="transferScheduleBtn" class="orange" type="button">出勤可能日CSV出力</button>
+    </div>
+    <div id="teachersArea"></div>
+    <div id="teachersMsg" class="msg"></div>
+  </section>
+
+
+  <section id="viewStatus" class="card hidden">
+    <h2>提出状況一覧</h2>
+    <div class="row noPrint">
+      <button id="reloadStatus" class="gray" type="button">再読み込み</button>
+      <button id="printStatus" class="gray" type="button">印刷する</button>
+      <button id="transferScheduleFromStatusBtn" class="orange" type="button">出勤可能日CSV出力</button>
+    </div>
+    <div id="statusArea"></div>
+    <div id="statusMsg" class="msg"></div>
+  </section>
+
+  <section id="viewTeacherMaster" class="card hidden">
+    <h2>講師登録</h2>
+    <p class="noPrint">Googleスプレッドシートの講師マスターから、A列コード・B列氏名・D列在籍・P列メールをコピーして貼り付けます。D列が「1」の人は有効、空白の人は無効として同期します。</p>
+    <div class="noPrint" style="margin:12px 0">
+      <div class="row" style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:10px">
+        <b>講師マスターURL同期</b>
+        <input id="teacherMasterUrl" type="text" value="https://docs.google.com/spreadsheets/d/1L5aFDXAmfUDkBg8d7X3WqJgMhdMq5tM5sfUZ2G-M58E/edit?gid=2020620808#gid=2020620808" style="flex:1;min-width:360px">
+        <button id="syncTeachersFromSheet" class="blue" type="button">講師マスターURLから同期</button>
+      </div>
+      <p style="font-size:13px;color:#64748b;margin:8px 0">※Google側の権限で直接読めない場合は、下の貼り付け方式を使ってください。</p>
+      <textarea id="teacherPaste" placeholder="A列〜P列を範囲コピーして貼り付け&#10;例：7002	加瀬智子	...	1	...	mail@example.com" style="width:100%;min-height:130px;border:1px solid #cbd5e1;border-radius:10px;padding:10px;font-size:14px"></textarea>
+      <div class="row">
+        <button id="importTeachers" class="orange" type="button">講師マスターを一括登録</button>
+        <button id="clearTeacherPaste" class="gray" type="button">貼り付け欄をクリア</button>
+      </div>
+    </div>
+    <hr class="noPrint">
+    <div class="row noPrint">
+      <input id="newCode" type="text" placeholder="コード 例:7002">
+      <input id="newName" type="text" placeholder="氏名">
+      <button id="addTeacher" class="primary" type="button">追加/更新</button>
+      <button id="reloadTeacherMaster" class="gray" type="button">再読み込み</button>
+      <span style="font-weight:900;margin-left:8px">表示対象</span>
+      <label style="font-weight:900"><input id="showActiveTeachers" type="checkbox" checked> 有効</label>
+      <label style="font-weight:900"><input id="showInactiveTeachers" type="checkbox"> 無効</label>
+    </div>
+    <div id="teacherMasterArea"></div>
+    <div id="teacherMasterMsg" class="msg"></div>
+  </section>
+
+
+
+  <section id="viewBackup" class="card hidden">
+    <h2>バックアップ・復元</h2>
+    <div class="backupBox noPrint">
+      <h3>自動バックアップ</h3>
+      <div class="backupList">
+        ・画面を開いたときに現在のSupabase設定を自動保存します。<br>
+        ・授業枠保存、締切保存、講師同期、有効/無効切替の直前にも自動保存します。<br>
+        ・自動バックアップはこのブラウザ内に保存されます。別PCでも使う場合は「JSONとして保存」を押してください。
+      </div>
+      <div class="row">
+        <button id="makeManualBackup" class="blue" type="button">📥 現在の設定をJSONとして保存</button>
+        <button id="restoreLatestAuto" class="orange" type="button">📤 直近の自動バックアップから復元</button>
+        <button id="showBackupInfo" class="gray" type="button">直近バックアップ確認</button>
+      </div>
+    </div>
+
+    <div class="backupBox noPrint">
+      <h3>ファイルから復元</h3>
+      <div class="backupList">保存済みJSONファイルを選んで復元します。復元前にも自動バックアップを作成します。</div>
+      <div class="row">
+        <input id="restoreFile" type="file" accept="application/json,.json">
+        <button id="restoreFromFile" class="red" type="button">ファイルから復元する</button>
+      </div>
+    </div>
+    <div id="backupMsg" class="msg"></div>
+  </section>
+
+    <div class="small noPrint">Build Supabase Ver.3.3.2</div>
+</div>
+
+
+<div id="teacherSelectModal" class="modal noPrint">
+  <div class="modalBox">
+    <h3 id="teacherSelectTitle">先生を選択</h3>
+    <input id="teacherSearch" class="teacherSearch" type="text" placeholder="氏名・講師コードで検索" autocomplete="off">
+    <div class="row">
+      <button id="teacherAllOn" class="gray" type="button">全員選択</button>
+      <button id="teacherAllOff" class="gray" type="button">全員解除</button>
+      <button id="teacherSelectSaveTop" class="primary" type="button">表示設定を保存</button>
+      <button id="teacherSelectCloseTop" class="red" type="button">閉じる</button>
+    </div>
+    <div id="teacherSelectSummary" class="selectSummary"></div>
+    <div id="teacherChecks" class="teacherChecks"></div>
+    <div id="teacherNoResults" class="teacherNoResults">該当する先生が見つかりません</div>
+    <div class="row" style="margin-top:14px">
+      <button id="teacherSelectRun" class="primary" type="button">実行</button>
+      <button id="teacherSelectClose" class="red" type="button">閉じる</button>
+    </div>
+  </div>
+</div>
+
+<div id="savePopup" class="popup noPrint"><div class="popupBox">保存しました</div></div>
+
+<script>
+const SUPABASE_URL = 'https://jbiolkvegexkqjcwtyye.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_1si6OSrS0AGP19FstAudug_ErlLMMqX';
+// Build Supabase Ver.3.3.2
+const ADMIN_SESSION_KEY = 'step_teacher_schedule_admin_session';
+const ADMIN_STEP_BINDING_KEY = 'step_teacher_schedule_admin_step_binding';
+const STEP_STAFF_AUTH_KEY = 'stepStaffAppAuth';
+const STEP_REVERIFY_INTERVAL_MS = 5 * 60 * 1000;
+const STEP_REGISTRY_URL = 'https://stepkobetsu-hub.github.io/step-system-registry/';
+let adminSession = null;
+const SCHEDULE_TRANSFER_TARGETS = {
+ '神領': {url:'https://docs.google.com/spreadsheets/d/1a20-wWWmTgzXDR7J0cO2VNZUWE9o171GcO-708mLjnA/edit#gid=2026112901'},
+ '大手町': {url:'https://docs.google.com/spreadsheets/d/1a20-wWWmTgzXDR7J0cO2VNZUWE9o171GcO-708mLjnA/edit#gid=2026112902'}
+};
+
+let school = '神領';
+let tab = 'slots';
+let slotConfig = [];
+let teachers = [];
+let availability = [];
+let selectedTeacherCodes = [];
+let selectMode = 'display';
+
+const timeLabels = ['13:00<br>14:15','14:20<br>15:35','15:45<br>17:00','17:10<br>18:25','18:35<br>19:50','20:00<br>21:15'];
+const timeShort = ['13:00','14:20','15:45','17:10','18:35','20:00'];
+
+function $(id){return document.getElementById(id)}
+
+function isStorageQuotaError(error){
+  return !!error && (
+    error.name === 'QuotaExceededError' ||
+    error.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    error.code === 22 ||
+    error.code === 1014
+  );
+}
+
+function setLocalStorageSafely(key, value){
+  try{
+    localStorage.setItem(key, value);
+    return true;
+  }catch(error){
+    // 旧版の自動バックアップは全出勤データをlocalStorageへ保存していたため、
+    // 同一オリジンの保存上限に達することがあります。認証を優先して古いバックアップを退避します。
+    if(isStorageQuotaError(error)){
+      try{localStorage.removeItem('step_teacher_schedule_winter2026_auto_backup_v1')}catch(e){}
+      try{
+        localStorage.setItem(key, value);
+        return true;
+      }catch(retryError){
+        console.warn('localStorage save skipped after quota recovery', key, retryError);
+        return false;
+      }
+    }
+    console.warn('localStorage save skipped', key, error);
+    return false;
+  }
+}
+
+function removeLocalStorageSafely(key){
+  try{localStorage.removeItem(key)}catch(error){console.warn('localStorage remove skipped', key, error)}
+}
+
+function saveAdminSession(session){
+  adminSession=session||null;
+  if(session) setLocalStorageSafely(ADMIN_SESSION_KEY,JSON.stringify(session));
+  else removeLocalStorageSafely(ADMIN_SESSION_KEY);
+}
+
+async function refreshAdminSession(){
+  if(!adminSession||!adminSession.refresh_token)return null;
+  const res=await fetch(SUPABASE_URL+'/auth/v1/token?grant_type=refresh_token',{
+    method:'POST',headers:{apikey:SUPABASE_KEY,'Content-Type':'application/json'},
+    body:JSON.stringify({refresh_token:adminSession.refresh_token})
+  });
+  if(!res.ok){saveAdminSession(null);return null;}
+  const data=await res.json();
+  saveAdminSession({access_token:data.access_token,refresh_token:data.refresh_token,expires_at:Math.floor(Date.now()/1000)+Number(data.expires_in||3600)});
+  return adminSession.access_token;
+}
+
+async function getAdminToken(){
+  if(!adminSession){
+    try{adminSession=JSON.parse(localStorage.getItem(ADMIN_SESSION_KEY)||'null')}catch(e){adminSession=null}
+  }
+  if(!adminSession||!adminSession.access_token)return null;
+  if(Number(adminSession.expires_at||0)<=Math.floor(Date.now()/1000)+60)return refreshAdminSession();
+  return adminSession.access_token;
+}
+
+function getStepStaffAuth(){
+  try{return JSON.parse(localStorage.getItem(STEP_STAFF_AUTH_KEY)||'null')}catch(e){return null}
+}
+
+async function hashStepSessionToken(token){
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token));
+  return Array.from(new Uint8Array(digest)).map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+
+function saveStepBinding(tokenHash){
+  // 保存領域がいっぱいでも、今回確認できた管理者ログインは継続させます。
+  setLocalStorageSafely(ADMIN_STEP_BINDING_KEY,JSON.stringify({tokenHash,verifiedAt:Date.now()}));
+}
+
+function clearStepBinding(){removeLocalStorageSafely(ADMIN_STEP_BINDING_KEY)}
+
+async function getRecentlyVerifiedAdminToken(systemPortalSessionToken){
+  let binding=null;
+  try{binding=JSON.parse(localStorage.getItem(ADMIN_STEP_BINDING_KEY)||'null')}catch(e){binding=null}
+  if(!binding||Date.now()-Number(binding.verifiedAt||0)>STEP_REVERIFY_INTERVAL_MS)return null;
+  const tokenHash=await hashStepSessionToken(systemPortalSessionToken);
+  if(binding.tokenHash!==tokenHash)return null;
+  return getAdminToken();
+}
+
+function showStepLoginRequired(message){
+  saveAdminSession(null);
+  clearStepBinding();
+  $('adminApp').classList.add('hidden');
+  $('adminLogout').classList.add('hidden');
+  $('authGate').classList.remove('hidden');
+  msg('authMsg',message||'',false);
+}
+
+async function requestAdminSession(systemPortalSessionToken){
+  const res=await fetch(SUPABASE_URL+'/functions/v1/admin-login',{
+    method:'POST',
+    headers:{apikey:SUPABASE_KEY,'Content-Type':'application/json'},
+    body:JSON.stringify({systemPortalSessionToken})
+  });
+  const data=await res.json().catch(()=>null);
+  if(!res.ok||!data?.session)throw new Error(data?.error||'STEPスタッフログインを確認できません。');
+  saveAdminSession(data.session);
+  saveStepBinding(await hashStepSessionToken(systemPortalSessionToken));
+  return data.session.access_token;
+}
+
+async function startAdmin(){
+  // 旧版の大容量localStorageバックアップを先にIndexedDBへ移し、認証用の保存枠を確保します。
+  await migrateLegacyBackup();
+  const staffAuth=getStepStaffAuth();
+  const systemPortalSessionToken=String(staffAuth?.systemPortalSessionToken||'').trim();
+  if(!systemPortalSessionToken){showStepLoginRequired('STEPスタッフログインが必要です。');return}
+  let token;
+  try{
+    token=await getRecentlyVerifiedAdminToken(systemPortalSessionToken);
+    if(!token)token=await requestAdminSession(systemPortalSessionToken);
+  }catch(e){showStepLoginRequired(e.message||'STEPスタッフログインが必要です。');return}
+  const res=await fetch(SUPABASE_URL+'/auth/v1/user',{headers:{apikey:SUPABASE_KEY,Authorization:'Bearer '+token}});
+  const user=res.ok?await res.json():null;
+  if(!user||user.app_metadata?.schedule_admin!==true){
+    showStepLoginRequired('管理者権限を確認できませんでした。');return;
+  }
+  $('authGate').classList.add('hidden');$('adminApp').classList.remove('hidden');$('adminLogout').classList.remove('hidden');
+  loadSlots();
+  setTimeout(()=>autoBackup('画面起動時の自動バックアップ'),1800);
+}
+
+async function logoutAdmin(){
+  if(!confirm('この管理者画面からログアウトしますか？'))return;
+  const token=await getAdminToken();
+  if(token){
+    try{await fetch(SUPABASE_URL+'/auth/v1/logout?scope=local',{method:'POST',headers:{apikey:SUPABASE_KEY,Authorization:'Bearer '+token}})}catch(e){}
+  }
+  saveAdminSession(null);
+  clearStepBinding();
+  location.href=STEP_REGISTRY_URL;
+}
+
+let msgTimers = {};
+function msg(id,t,ok=true){
+  const e=$(id);
+  if(!e) return;
+  if(msgTimers[id]){ clearTimeout(msgTimers[id]); msgTimers[id]=null; }
+  e.textContent=t||'';
+  e.className='msg '+(ok?'ok':'err');
+  e.style.display=t?'block':'none';
+  // 成功メッセージは画面を圧迫しないように自動で消します。エラーは残します。
+  if(t && ok && !String(t).includes('中')){
+    msgTimers[id]=setTimeout(()=>{
+      e.textContent='';
+      e.style.display='none';
+    },3000);
+  }
+}
+
+function rawFromInput(id){
+  const v=$(id).value;
+  if(!v)return '';
+  const p=v.split('-');
+  return p[0]+'/'+p[1]+'/'+p[2];
+}
+
+function inputFromRaw(s){
+  return s ? String(s).replaceAll('/','-').slice(0,10) : '';
+}
+
+function label(raw){
+  if(!raw)return '';
+  const p=String(raw).replaceAll('-','/').split('/').map(Number);
+  const d=new Date(p[0],p[1]-1,p[2]);
+  return String(raw).replaceAll('-','/')+'（'+'日月火水木金土'[d.getDay()]+'）';
+}
+
+async function rest(path, options={}){
+  const token=await getAdminToken();
+  if(!token){$('authGate').classList.remove('hidden');throw new Error('管理者ログインが必要です。');}
+  const res = await fetch(SUPABASE_URL + '/rest/v1/' + path, {
+    ...options,
+    headers:{
+      apikey: SUPABASE_KEY,
+      Authorization: 'Bearer ' + token,
+      'Content-Type':'application/json',
+      Prefer:'return=representation',
+      ...(options.headers||{})
+    }
+  });
+
+  const text = await res.text();
+  if(!res.ok) throw new Error(text || ('HTTP '+res.status));
+  if(!text) return null;
+  try{return JSON.parse(text)}catch(e){return text}
+}
+
+function setSchool(s){
+  school=s;
+  restoreDisplaySelection();
+  $('schoolS').classList.toggle('active',s==='神領');
+  $('schoolO').classList.toggle('active',s==='大手町');
+  if($('copySlotsSource')) $('copySlotsSource').value = '';
+  loadCurrent();
+}
+
+function setTab(t){
+  tab=t;
+  $('tabSlots').classList.toggle('active',t==='slots');
+  $('tabTeachers').classList.toggle('active',t==='teachers');
+  $('tabStatus').classList.toggle('active',t==='status');
+  $('tabTeacherMaster').classList.toggle('active',t==='master');
+  $('tabBackup').classList.toggle('active',t==='backup');
+
+  $('viewSlots').classList.toggle('hidden',t!=='slots');
+  $('viewTeachers').classList.toggle('hidden',t!=='teachers');
+  $('viewStatus').classList.toggle('hidden',t!=='status');
+  $('viewTeacherMaster').classList.toggle('hidden',t!=='master');
+  $('viewBackup').classList.toggle('hidden',t!=='backup');
+
+  loadCurrent();
+}
+
+function loadCurrent(){
+  if(tab==='slots') loadSlots();
+  if(tab==='teachers') loadTeachersView();
+  if(tab==='status') loadStatusView();
+  if(tab==='master') loadTeacherMaster();
+  if(tab==='backup') loadBackupView();
+}
+
+async function loadSlots(){
+  msg('slotsMsg','読み込み中...',true);
+  try{
+    const rows = await rest('winter_2026_class_days?select=school,date,slots&school=eq.'+encodeURIComponent(school)+'&order=date.asc');
+    slotConfig = (rows||[]).map(r=>({date:r.date,slots:Array.isArray(r.slots)?r.slots:[true,true,true,true,true,true]}));
+    renderSlots();
+    await loadDeadline();
+    msg('slotsMsg','読み込みました。',true);
+  }catch(e){
+    msg('slotsMsg','読み込みできません。\n'+(e.message||String(e)),false);
+  }
+}
+
+function renderSlots(){
+  let h='<table><thead><tr><th>日付</th>';
+  timeLabels.forEach(t=>h+='<th>'+t+'</th>');
+  h+='<th class="noPrint">操作</th></tr></thead><tbody>';
+
+  slotConfig.forEach((r,i)=>{
+    const closed=(r.slots||[]).every(v=>!v);
+    h+='<tr class="'+(closed?'closed':'')+'"><td class="date">'+label(r.date)+'</td>';
+
+    for(let j=0;j<6;j++){
+      h+='<td>'+(closed?'ー':'<input type="checkbox" data-i="'+i+'" data-j="'+j+'" '+(r.slots[j]?'checked':'')+'>')+'</td>';
+    }
+
+    h+='<td class="actions noPrint">';
+    h+='<button class="primary" type="button" onclick="classDay('+i+')">授業</button> ';
+    h+='<button class="gray" type="button" onclick="closeDay('+i+')">休校</button> ';
+    h+='<button class="red" type="button" onclick="deleteDay('+i+')">削除</button>';
+    h+='</td></tr>';
+  });
+
+  h+='</tbody></table>';
+  $('slotsArea').innerHTML=h;
+}
+
+function classDay(i){slotConfig[i].slots=[true,true,true,true,true,true];renderSlots()}
+function closeDay(i){slotConfig[i].slots=[false,false,false,false,false,false];renderSlots()}
+function deleteDay(i){if(confirm(label(slotConfig[i].date)+'を削除しますか？')){slotConfig.splice(i,1);renderSlots()}}
+
+function addRaw(raw){
+  if(!raw){msg('slotsMsg','日付を選んでください。',false);return}
+  if(slotConfig.some(r=>r.date===raw)){msg('slotsMsg','同じ日付があります。',false);return}
+  slotConfig.push({date:raw,slots:[true,true,true,true,true,true]});
+  slotConfig.sort((a,b)=>a.date<b.date?-1:1);
+  renderSlots();
+  msg('slotsMsg','追加しました。保存ボタンを押すと反映されます。',true);
+}
+
+function addDay(){
+  addRaw(rawFromInput('singleDate'));
+  $('singleDate').value='';
+}
+
+function makeRange(){
+  const s=$('rangeStart').value;
+  const e=$('rangeEnd').value;
+  if(!s||!e){msg('slotsMsg','開始日と終了日を選んでください。',false);return}
+
+  const sp=s.split('-').map(Number);
+  const ep=e.split('-').map(Number);
+  const start=new Date(sp[0],sp[1]-1,sp[2]);
+  const end=new Date(ep[0],ep[1]-1,ep[2]);
+
+  if(start>end){msg('slotsMsg','終了日は開始日より後にしてください。',false);return}
+
+  const map={};
+  slotConfig.forEach(r=>map[r.date]=r);
+
+  for(let d=new Date(start);d<=end;d.setDate(d.getDate()+1)){
+    const raw=d.getFullYear()+'/'+String(d.getMonth()+1).padStart(2,'0')+'/'+String(d.getDate()).padStart(2,'0');
+    if(!map[raw]) map[raw]={date:raw,slots:[true,true,true,true,true,true]};
+  }
+
+  slotConfig=Object.values(map).sort((a,b)=>a.date<b.date?-1:1);
+  renderSlots();
+  msg('slotsMsg','期間の枠を作成しました。保存してください。',true);
+}
+
+
+async function copySlotsFromOtherSchool(){
+  try{
+    const source = $('copySlotsSource').value;
+    const target = school;
+
+    if(!source){
+      msg('slotsMsg','コピー元を選んでください。',false);
+      return;
+    }
+
+    if(source === target){
+      msg('slotsMsg','コピー元とコピー先が同じです。別の校舎を選んでください。',false);
+      return;
+    }
+
+    const warning =
+      '【重要】' + '\n\n' +
+      source + '校の授業枠を、現在表示中の ' + target + '校へコピーします。' + '\n\n' +
+      'この操作を行うと、' + target + '校の現在の授業枠設定はすべて削除され、' + source + '校の内容で完全に上書きされます。' + '\n\n' +
+      '元に戻したい場合は、自動バックアップから復元してください。' + '\n\n' +
+      '続けますか？';
+
+    if(!confirm(warning)) return;
+    if(!confirm('本当に上書きしますか？\n\n' + target + '校の現在の授業枠は全て消えて、' + source + '校と同じ内容になります。')) return;
+
+    msg('slotsMsg','コピー前に自動バックアップ中...',true);
+    await autoBackup('他校授業枠コピー前（' + source + '校 → ' + target + '校）');
+
+    msg('slotsMsg',source + '校の授業枠を読み込み中...',true);
+    const srcRows = await rest('winter_2026_class_days?select=school,date,slots&school=eq.' + encodeURIComponent(source) + '&order=date.asc');
+
+    if(!Array.isArray(srcRows) || srcRows.length === 0){
+      msg('slotsMsg',source + '校にコピーできる授業枠がありません。',false);
+      return;
+    }
+
+    msg('slotsMsg',target + '校の授業枠を上書き中...',true);
+    await rest('winter_2026_class_days?school=eq.' + encodeURIComponent(target), {method:'DELETE'});
+
+    const rows = srcRows.map(r => ({
+      school: target,
+      date: r.date,
+      slots: Array.isArray(r.slots) ? r.slots : [true,true,true,true,true,true]
+    }));
+
+    await rest('winter_2026_class_days', {method:'POST', body: JSON.stringify(rows)});
+
+    msg('slotsMsg',source + '校の授業枠を ' + target + '校へコピーしました。件数：' + rows.length + '日分',true);
+    await loadSlots();
+  }catch(e){
+    msg('slotsMsg','他校の授業枠をコピーできません。\n' + (e.message || String(e)),false);
+  }
+}
+
+async function saveSlots(){
+  try{
+    document.querySelectorAll('#slotsArea input[type=checkbox]').forEach(c=>{
+      slotConfig[Number(c.dataset.i)].slots[Number(c.dataset.j)]=c.checked;
+    });
+
+    msg('slotsMsg','保存中...',true);
+    await autoBackup('授業枠保存前');
+
+    await rest('winter_2026_class_days?school=eq.'+encodeURIComponent(school),{method:'DELETE'});
+
+    const rows=slotConfig.map(r=>({school:school,date:r.date,slots:r.slots}));
+    if(rows.length>0){
+      await rest('winter_2026_class_days',{method:'POST',body:JSON.stringify(rows)});
+    }
+
+    msg('slotsMsg','保存しました。件数：'+rows.length,true);
+    $('savePopup').style.display='flex';
+    setTimeout(()=>{$('savePopup').style.display='none'},1200);
+    await loadSlots();
+  }catch(e){
+    msg('slotsMsg','保存できません。\n'+(e.message||String(e)),false);
+  }
+}
+
+
+async function loadDeadline(showNotice=false){
+  try{
+    if($('deadlineSchoolLabel')){
+      const badgeClass = school === '大手町' ? 'deadlineSchoolBadge ote' : 'deadlineSchoolBadge';
+      $('deadlineSchoolLabel').innerHTML = '<span class="'+badgeClass+'">'+school+'校</span><span class="deadlineTitleText">講師出勤日提出：締切日</span>';
+    }
+    const rows = await rest('winter_2026_deadlines?select=school,deadline&school=eq.'+encodeURIComponent(school));
+    const d = rows && rows.length ? rows[0].deadline : '';
+    $('deadlineDate').value = d ? String(d).replaceAll('/','-').slice(0,10) : '';
+    updateDeadlineLabel();
+    if(showNotice) msg('slotsMsg','締切日を再読み込みしました。',true);
+  }catch(e){
+    msg('slotsMsg','締切日を読み込みできません。\n'+(e.message||String(e)),false);
+  }
+}
+
+
+function updateDeadlineLabel(){
+  const raw = rawFromInput('deadlineDate');
+  if($('deadlineDisplayBtn')) $('deadlineDisplayBtn').textContent = raw ? label(raw) : '締切日を選択';
+}
+
+function openDeadlinePicker(){
+  const input = $('deadlineDate');
+  if(!input) return;
+  if(input.showPicker) input.showPicker();
+  else input.click();
+  input.focus();
+}
+
+async function saveDeadline(){
+  try{
+    const raw = rawFromInput('deadlineDate');
+    if(!raw){
+      msg('slotsMsg','締切日を選んでください。',false);
+      return;
+    }
+    msg('slotsMsg','締切日を保存中...',true);
+    await autoBackup('締切保存前');
+    await rest('winter_2026_deadlines', {
+      method:'POST',
+      body: JSON.stringify({school:school, deadline:raw}),
+      headers:{Prefer:'resolution=merge-duplicates'}
+    });
+    msg('slotsMsg','締切日を保存しました。 '+label(raw),true);
+  }catch(e){
+    msg('slotsMsg','締切日を保存できません。\n'+(e.message||String(e)),false);
+  }
+}
+
+
+async function loadTeachersView(){
+  msg('teachersMsg','読み込み中...',true);
+  try{
+    const t = await rest('teachers?select=code,name,active&active=eq.true&order=code.asc');
+    const d = await rest('winter_2026_class_days?select=school,date,slots&school=eq.'+encodeURIComponent(school)+'&order=date.asc');
+    const a = await rest('winter_2026_availability?select=school,teacher_code,date,slot_index,value&school=eq.'+encodeURIComponent(school));
+
+    teachers=t||[];
+    restoreDisplaySelection();
+    slotConfig=(d||[]).map(r=>({date:r.date,slots:Array.isArray(r.slots)?r.slots:[true,true,true,true,true,true]}));
+    availability=a||[];
+
+    renderTeachers();
+    msg('teachersMsg','読み込みました。',true);
+  }catch(e){
+    msg('teachersMsg','読み込みできません。\n'+(e.message||String(e)),false);
+  }
+}
+
+function markHtml(v){
+  if(v==='○') return '<span class="markIcon on"></span>';
+  if(v==='△') return '<span class="markIcon tri"></span>';
+  return '';
+}
+
+function renderTeachers(){
+  const displayTeachers = selectedTeacherCodes.length
+    ? teachers.filter(t => selectedTeacherCodes.includes(t.code))
+    : teachers;
+
+  if(!displayTeachers.length){
+    $('teachersArea').innerHTML='<p>まだ登録データがありません。</p>';
+    return;
+  }
+
+  let h='';
+  displayTeachers.forEach(t=>{
+    h+='<div class="teacherCard"><div class="teacherTitle">'+t.code+'　'+t.name+'</div><div class="tableWrap">';
+    h+='<table><thead><tr><th>日付</th>';
+    timeShort.forEach(x=>h+='<th>'+x+'</th>');
+    h+='</tr></thead><tbody>';
+
+    slotConfig.forEach(d=>{
+      const closed=(d.slots||[]).every(v=>!v);
+      h+='<tr class="'+(closed?'closed':'')+'"><td class="date">'+label(d.date)+'</td>';
+
+      for(let i=0;i<6;i++){
+        if(closed||!d.slots[i]){
+          h+='<td>ー</td>';
+        }else{
+          const row=availability.find(a=>a.teacher_code===t.code&&a.date===d.date&&Number(a.slot_index)===i);
+          h+='<td>'+markHtml(row?row.value:'')+'</td>';
+        }
+      }
+
+      h+='</tr>';
+    });
+
+    h+='</tbody></table></div></div>';
+  });
+
+  const prefix = selectedTeacherCodes.length ? '選択中：'+displayTeachers.length+'名' : '全員表示：'+displayTeachers.length+'名';
+  $('teachersArea').innerHTML='<div class="noPrint" style="font-weight:900;color:#1565c0;margin-bottom:10px">'+prefix+'</div>'+h;
+}
+
+
+async function loadStatusView(){
+  msg('statusMsg','読み込み中...',true);
+  try{
+    const t = await rest('teachers?select=code,name,email,active&active=eq.true&order=code.asc');
+    const a = await rest('winter_2026_availability?select=teacher_code,teacher_name,date,slot_index,value,school&school=eq.'+encodeURIComponent(school));
+    const allA = await rest('winter_2026_availability?select=teacher_code,school');
+
+    const teacherRows = t || [];
+    const availRows = a || [];
+    const allAvailRows = allA || [];
+    const activeCodes = new Set(teacherRows.map(x => String(x.code)));
+    const submittedCodes = new Set(availRows.map(r => String(r.teacher_code)));
+    const schoolSubmitted = {神領:new Set(), 大手町:new Set()};
+    allAvailRows.forEach(r=>{
+      const code = String(r.teacher_code || '');
+      const rowSchool = String(r.school || '');
+      if(activeCodes.has(code) && schoolSubmitted[rowSchool]){
+        schoolSubmitted[rowSchool].add(code);
+      }
+    });
+    const multiSubmittedCodes = Array.from(schoolSubmitted['神領']).filter(code => schoolSubmitted['大手町'].has(code));
+
+    const submitted = teacherRows.filter(x => submittedCodes.has(String(x.code)));
+    const notSubmitted = teacherRows.filter(x => !submittedCodes.has(String(x.code)));
+
+    let h = '';
+    h += '<div class="statusCards">';
+    h += '<div class="statusCard">登録対象<div class="statusNum">'+teacherRows.length+'</div>名</div>';
+    h += '<div class="statusCard">提出済<div class="statusNum">'+submitted.length+'</div>名</div>';
+    h += '<div class="statusCard">未提出<div class="statusNum">'+notSubmitted.length+'</div>名</div>';
+    h += '</div>';
+    h += '<div class="statusNote">校舎別提出数：神領校 '+schoolSubmitted['神領'].size+'名 ／ 大手町校 '+schoolSubmitted['大手町'].size+'名';
+    if(multiSubmittedCodes.length > 0){
+      h += '<br>神領校と大手町校の掛け持ち提出：'+multiSubmittedCodes.length+'名';
+    }
+    h += '</div>';
+
+    h += '<h3>未提出者一覧</h3>';
+    if(notSubmitted.length === 0){
+      h += '<p style="font-weight:900;color:#166534">未提出者はいません。</p>';
+    }else{
+      h += '<table class="statusTable"><thead><tr><th>コード</th><th>氏名</th><th>メール</th></tr></thead><tbody>';
+      notSubmitted.forEach(x=>{
+        h += '<tr><td>'+x.code+'</td><td>'+x.name+'</td><td>'+(x.email||'')+'</td></tr>';
+      });
+      h += '</tbody></table>';
+    }
+
+    h += '<h3>提出済一覧</h3>';
+    if(submitted.length === 0){
+      h += '<p>提出済の講師はいません。</p>';
+    }else{
+      h += '<table class="statusTable"><thead><tr><th>コード</th><th>氏名</th><th>登録件数</th><th>メール</th></tr></thead><tbody>';
+      submitted.forEach(x=>{
+        const count = availRows.filter(r => String(r.teacher_code) === String(x.code)).length;
+        h += '<tr><td>'+x.code+'</td><td>'+x.name+'</td><td>'+count+'</td><td>'+(x.email||'')+'</td></tr>';
+      });
+      h += '</tbody></table>';
+    }
+
+    $('statusArea').innerHTML = h;
+    msg('statusMsg','読み込みました。',true);
+  }catch(e){
+    msg('statusMsg','読み込みできません。\n'+(e.message||String(e)),false);
+  }
+}
+
+
+
+const BACKUP_KEY = 'step_teacher_schedule_winter2026_auto_backup_v1';
+const BACKUP_DB_NAME = 'step_teacher_schedule_winter2026_backups_v1';
+const BACKUP_STORE_NAME = 'backups';
+const BACKUP_RECORD_ID = 'latest';
+
+function openBackupDb(){
+  return new Promise((resolve,reject)=>{
+    if(!('indexedDB' in window)){
+      reject(new Error('このブラウザでは自動バックアップ用DBを利用できません。'));
+      return;
+    }
+    const request = indexedDB.open(BACKUP_DB_NAME,1);
+    request.onupgradeneeded = ()=>{
+      const db = request.result;
+      if(!db.objectStoreNames.contains(BACKUP_STORE_NAME)){
+        db.createObjectStore(BACKUP_STORE_NAME,{keyPath:'id'});
+      }
+    };
+    request.onsuccess = ()=>resolve(request.result);
+    request.onerror = ()=>reject(request.error || new Error('自動バックアップ用DBを開けません。'));
+  });
+}
+
+async function saveBackupInBrowser(data){
+  const db = await openBackupDb();
+  try{
+    await new Promise((resolve,reject)=>{
+      const tx = db.transaction(BACKUP_STORE_NAME,'readwrite');
+      tx.objectStore(BACKUP_STORE_NAME).put({id:BACKUP_RECORD_ID,data:data});
+      tx.oncomplete = ()=>resolve();
+      tx.onerror = ()=>reject(tx.error || new Error('自動バックアップを保存できません。'));
+      tx.onabort = ()=>reject(tx.error || new Error('自動バックアップの保存が中断されました。'));
+    });
+  }finally{
+    db.close();
+  }
+}
+
+async function getLatestBackup(){
+  try{
+    const db = await openBackupDb();
+    try{
+      return await new Promise((resolve,reject)=>{
+        const tx = db.transaction(BACKUP_STORE_NAME,'readonly');
+        const request = tx.objectStore(BACKUP_STORE_NAME).get(BACKUP_RECORD_ID);
+        request.onsuccess = ()=>resolve(request.result?.data || null);
+        request.onerror = ()=>reject(request.error || new Error('自動バックアップを読み込めません。'));
+      });
+    }finally{
+      db.close();
+    }
+  }catch(error){
+    console.warn('automatic backup read failed',error);
+    return null;
+  }
+}
+
+async function migrateLegacyBackup(){
+  let text = null;
+  try{text = localStorage.getItem(BACKUP_KEY)}catch(error){}
+  if(!text) return;
+  try{
+    const data = JSON.parse(text);
+    if(data?.tables) await saveBackupInBrowser(data);
+  }catch(error){
+    console.warn('legacy automatic backup migration failed',error);
+  }finally{
+    // 認証失敗の原因だった旧localStorageデータは、移行の成否にかかわらず整理します。
+    removeLocalStorageSafely(BACKUP_KEY);
+  }
+}
+
+function timestampText(){
+  const d = new Date();
+  return d.getFullYear() + '/' + String(d.getMonth()+1).padStart(2,'0') + '/' + String(d.getDate()).padStart(2,'0') + ' ' + String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0') + ':' + String(d.getSeconds()).padStart(2,'0');
+}
+
+function filenameTimestamp(){
+  const d = new Date();
+  return d.getFullYear() + String(d.getMonth()+1).padStart(2,'0') + String(d.getDate()).padStart(2,'0') + '_' + String(d.getHours()).padStart(2,'0') + String(d.getMinutes()).padStart(2,'0') + String(d.getSeconds()).padStart(2,'0');
+}
+
+async function createBackup(reason='自動バックアップ'){
+  const data = {
+    app:'step_teacher_schedule_winter2026_admin',
+    version:'1.9',
+    created_at: timestampText(),
+    reason: reason,
+    tables:{
+      class_days: await rest('winter_2026_class_days?select=*&order=school.asc,date.asc'),
+      deadlines: await rest('winter_2026_deadlines?select=*&order=school.asc'),
+      teachers: await rest('teachers?select=*&order=code.asc'),
+      availability: await rest('winter_2026_availability?select=*&order=school.asc,teacher_code.asc,date.asc,slot_index.asc')
+    }
+  };
+  try{
+    await saveBackupInBrowser(data);
+  }catch(error){
+    // 手動JSON保存は続行できるよう、ブラウザ内の自動保存失敗だけで処理全体を止めません。
+    console.warn('automatic backup was not stored in browser database',error);
+  }
+  return data;
+}
+
+async function autoBackup(reason){
+  try{
+    const data = await createBackup(reason || '自動バックアップ');
+    console.log('auto backup saved', data.created_at, data.reason);
+    return data;
+  }catch(e){
+    console.warn('auto backup failed', e);
+    return null;
+  }
+}
+
+function backupSummary(data){
+  if(!data || !data.tables) return 'バックアップがありません。';
+  const t = data.tables;
+  return '作成日時：' + (data.created_at || '') + '\n' +
+    '理由：' + (data.reason || '') + '\n' +
+    '授業枠：' + ((t.class_days||[]).length) + '件\n' +
+    '締切：' + ((t.deadlines||[]).length) + '件\n' +
+    '講師：' + ((t.teachers||[]).length) + '件\n' +
+    '出勤登録：' + ((t.availability||[]).length) + '件';
+}
+
+async function loadBackupView(){
+  const data = await getLatestBackup();
+  msg('backupMsg', backupSummary(data), !!data);
+}
+
+async function downloadCurrentBackup(){
+  try{
+    msg('backupMsg','現在の設定をバックアップ中...',true);
+    const data = await createBackup('手動ダウンロード');
+    const blob = new Blob([JSON.stringify(data,null,2)], {type:'application/json'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'step_schedule_backup_' + filenameTimestamp() + '.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(a.href);
+    msg('backupMsg','バックアップを保存しました。\n\n' + backupSummary(data),true);
+  }catch(e){
+    msg('backupMsg','バックアップできません。\n'+(e.message||String(e)),false);
+  }
+}
+
+function cleanRows(rows){
+  return (rows||[]).map(r=>{
+    const x = {...r};
+    return x;
+  });
+}
+
+async function restoreTable(table, filter, rows){
+  await rest(table + '?' + filter, {method:'DELETE'});
+  const cleaned = cleanRows(rows);
+  const size = 500;
+  for(let i=0;i<cleaned.length;i+=size){
+    const chunk = cleaned.slice(i,i+size);
+    if(chunk.length){
+      await rest(table, {method:'POST', body:JSON.stringify(chunk)});
+    }
+  }
+}
+
+async function restoreBackupData(data){
+  if(!data || !data.tables || data.app !== 'step_teacher_schedule_winter2026_admin') throw new Error('冬休み2026のバックアップのみ復元できます。');
+  const summary = backupSummary(data);
+  if(!confirm('バックアップから復元します。\n\n' + summary + '\n\n現在のデータは復元内容で上書きされます。よろしいですか？')) return;
+  if(!confirm('念のためもう一度確認します。\n復元を実行してよろしいですか？')) return;
+
+  msg('backupMsg','復元前の自動バックアップを作成中...',true);
+  await autoBackup('復元前の自動バックアップ');
+
+  msg('backupMsg','復元中...',true);
+  const t = data.tables;
+  await restoreTable('winter_2026_availability','school=not.is.null',t.availability||[]);
+  await restoreTable('winter_2026_class_days','school=not.is.null',t.class_days||[]);
+  await restoreTable('winter_2026_deadlines','school=not.is.null',t.deadlines||[]);
+  // 講師マスターは共通データのため復元対象外。
+  await saveBackupInBrowser(data).catch(error=>console.warn('restored backup save failed',error));
+  msg('backupMsg','復元しました。\n\n' + summary,true);
+  loadCurrent();
+}
+
+async function restoreLatestAutoBackup(){
+  try{
+    const data = await getLatestBackup();
+    if(!data){msg('backupMsg','直近の自動バックアップがありません。',false);return;}
+    await restoreBackupData(data);
+  }catch(e){
+    msg('backupMsg','復元できません。\n'+(e.message||String(e)),false);
+  }
+}
+
+async function restoreFromFile(){
+  try{
+    const f = $('restoreFile').files && $('restoreFile').files[0];
+    if(!f){msg('backupMsg','復元するJSONファイルを選んでください。',false);return;}
+    const text = await f.text();
+    const data = JSON.parse(text);
+    await restoreBackupData(data);
+  }catch(e){
+    msg('backupMsg','ファイルから復元できません。\n'+(e.message||String(e)),false);
+  }
+}
+
+async function showLatestBackupInfo(){
+  const data = await getLatestBackup();
+  msg('backupMsg', backupSummary(data), !!data);
+}
+
+async function loadTeacherMaster(){
+  msg('teacherMasterMsg','読み込み中...',true);
+  try{
+    const showActive = $('showActiveTeachers') ? $('showActiveTeachers').checked : true;
+    const showInactive = $('showInactiveTeachers') ? $('showInactiveTeachers').checked : false;
+    const rows = await rest('teachers?select=code,name,email,active,retired_at&order=code.asc');
+    const filtered = (rows||[]).filter(t => (t.active && showActive) || (!t.active && showInactive));
+    let h='<table><thead><tr><th>コード</th><th>氏名</th><th>メール</th><th>状態</th><th>無効化日</th><th class="noPrint">操作</th></tr></thead><tbody>';
+    filtered.forEach(t=>{
+      const active = !!t.active;
+      h+='<tr class="'+(active?'':'inactiveRow')+'">';
+      h+='<td>'+escapeHtml(t.code)+'</td>';
+      h+='<td>'+escapeHtml(t.name)+'</td>';
+      h+='<td>'+escapeHtml(t.email||'')+'</td>';
+      h+='<td><span class="statusBadge '+(active?'on':'off')+'">'+(active?'有効':'無効')+'</span></td>';
+      h+='<td>'+(t.retired_at ? escapeHtml(String(t.retired_at)) : '')+'</td>';
+      h+='<td class="noPrint"><button class="'+(active?'red':'primary')+' toggleBtn" type="button" onclick="toggleTeacherActive(\''+jsQuote(t.code)+'\','+(active?'false':'true')+')">'+(active?'無効にする':'有効に戻す')+'</button></td>';
+      h+='</tr>';
+    });
+    h+='</tbody></table>';
+    $('teacherMasterArea').innerHTML=h;
+    const activeCount=(rows||[]).filter(t=>t.active).length;
+    const inactiveCount=(rows||[]).filter(t=>!t.active).length;
+    msg('teacherMasterMsg','読み込みました。表示：'+filtered.length+'名 / 有効：'+activeCount+'名 / 無効：'+inactiveCount+'名',true);
+  }catch(e){
+    msg('teacherMasterMsg','読み込みできません。\n'+(e.message||String(e)),false);
+  }
+}
+
+function escapeHtml(v){
+  return String(v ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+}
+
+function jsQuote(v){
+  return String(v ?? '').replace(/\\/g,'\\\\').replace(/'/g,"\\'");
+}
+
+async function toggleTeacherActive(code, nextActive){
+  try{
+    const label = nextActive ? '有効に戻します' : '無効にします';
+    if(!confirm(code + ' を' + label + '。よろしいですか？')) return;
+    msg('teacherMasterMsg','変更中...',true);
+    await autoBackup('講師有効/無効変更前');
+    const payload = {active: !!nextActive};
+    if(nextActive){
+      payload.retired_at = null;
+    }else{
+      const d = new Date();
+      payload.retired_at = d.getFullYear() + '/' + String(d.getMonth()+1).padStart(2,'0') + '/' + String(d.getDate()).padStart(2,'0');
+    }
+    await rest('teachers?code=eq.'+encodeURIComponent(code), {
+      method:'PATCH',
+      body: JSON.stringify(payload)
+    });
+    msg('teacherMasterMsg','変更しました。',true);
+    await loadTeacherMaster();
+  }catch(e){
+    msg('teacherMasterMsg','変更できません。\n'+(e.message||String(e))+'\n\n※retired_at列が未作成の場合は、下のSQLをSupabaseで実行してください。',false);
+  }
+}
+
+async function addTeacher(){
+  try{
+    const code=$('newCode').value.trim();
+    const name=$('newName').value.trim();
+    if(!code||!name){msg('teacherMasterMsg','コードと氏名を入力してください。',false);return}
+
+    const row={code:code,name:name,active:true};
+    await autoBackup('講師追加/更新前');
+    await rest('teachers',{method:'POST',body:JSON.stringify(row),headers:{Prefer:'resolution=merge-duplicates'}});
+
+    $('newCode').value='';
+    $('newName').value='';
+    msg('teacherMasterMsg','保存しました。',true);
+    await loadTeacherMaster();
+  }catch(e){
+    msg('teacherMasterMsg','保存できません。\n'+(e.message||String(e)),false);
+  }
+}
+
+
+async function openTeacherSelect(mode){
+  selectMode = mode;
+  if(mode === 'print' && (!teachers || teachers.length === 0)){
+    await loadTeachersView();
+  }
+  if(!teachers || teachers.length === 0){
+    msg('teachersMsg','先生データがありません。再読み込みしてください。',false);
+    return;
+  }
+
+  $('teacherSelectTitle').textContent = mode === 'print' ? '印刷する先生を選択' : '表示する先生を選択';
+  $('teacherSelectSaveTop').style.display = mode === 'display' ? '' : 'none';
+  $('teacherSelectCloseTop').style.display = mode === 'display' ? '' : 'none';
+  $('teacherSelectRun').textContent = mode === 'print' ? '印刷' : '表示設定を保存';
+  const modalTeachers = teacherCandidatesForMode(mode);
+  const current = mode === 'print'
+    ? modalTeachers.map(t=>String(t.code))
+    : effectiveTeacherCodes(selectedTeacherCodes);
+
+  let h='';
+  modalTeachers.forEach(t=>{
+    const checked = current.includes(String(t.code)) ? 'checked' : '';
+    h += '<label><input class="teacherCheck" type="checkbox" value="'+t.code+'" '+checked+'> '+t.code+'　'+t.name+'</label>';
+  });
+  $('teacherChecks').innerHTML = h;
+  $('teacherSearch').value = '';
+  filterTeacherChecks();
+  updateTeacherSelectSummary();
+  $('teacherSelectModal').style.display='flex';
+}
+
+function closeTeacherSelect(){
+  $('teacherSelectModal').style.display='none';
+}
+
+function teacherSelectAll(v){
+  document.querySelectorAll('.teacherCheck').forEach(c=>{
+    if(!c.closest('label').hidden) c.checked=v;
+  });
+  updateTeacherSelectSummary();
+}
+
+function normalizeTeacherSearchText(value){
+  return String(value || '').normalize('NFKC').toLocaleLowerCase('ja');
+}
+
+function filterTeacherChecks(){
+  const query = normalizeTeacherSearchText($('teacherSearch').value).trim();
+  let visibleCount = 0;
+  document.querySelectorAll('#teacherChecks label').forEach(label=>{
+    const visible = !query || normalizeTeacherSearchText(label.textContent).includes(query);
+    label.hidden = !visible;
+    if(visible) visibleCount++;
+  });
+  $('teacherNoResults').style.display = visibleCount === 0 ? 'block' : 'none';
+}
+
+function teacherSelectionKey(){
+  return 'step_display_' + school;
+}
+
+function allTeacherCodes(){
+  return (teachers || []).map(t=>String(t.code));
+}
+
+function normalizeTeacherSelection(codes){
+  const valid = new Set(allTeacherCodes());
+  const normalized = Array.from(new Set((codes || []).map(String))).filter(code=>valid.has(code));
+  return normalized.length === 0 || normalized.length === valid.size ? [] : normalized;
+}
+
+function effectiveTeacherCodes(codes){
+  const normalized = normalizeTeacherSelection(codes);
+  return normalized.length ? normalized : allTeacherCodes();
+}
+
+function teacherCandidatesForMode(mode){
+  if(mode !== 'print') return teachers || [];
+  const visible = new Set(effectiveTeacherCodes(selectedTeacherCodes));
+  return (teachers || []).filter(t=>visible.has(String(t.code)));
+}
+
+function readSavedTeacherSelection(){
+  const text = localStorage.getItem(teacherSelectionKey());
+  if(text === null) return [];
+  try{
+    const parsed = JSON.parse(text);
+    return Array.isArray(parsed) ? normalizeTeacherSelection(parsed) : [];
+  }catch(e){
+    return [];
+  }
+}
+
+function saveTeacherSelection(codes){
+  setLocalStorageSafely(teacherSelectionKey(), JSON.stringify(normalizeTeacherSelection(codes)));
+}
+
+function restoreDisplaySelection(){
+  selectedTeacherCodes = readSavedTeacherSelection();
+}
+
+function selectedCodesFromModal(){
+  return Array.from(document.querySelectorAll('.teacherCheck:checked')).map(c=>c.value);
+}
+
+function updateTeacherSelectSummary(){
+  const count = selectedCodesFromModal().length;
+  $('teacherSelectSummary').textContent = '選択中：' + count + '名';
+}
+
+async function runTeacherSelect(){
+  const codes = selectedCodesFromModal();
+  if(codes.length === 0){
+    alert('先生を1人以上選択してください。');
+    return;
+  }
+
+  closeTeacherSelect();
+
+  if(selectMode === 'display'){
+    selectedTeacherCodes = normalizeTeacherSelection(codes);
+    saveTeacherSelection(selectedTeacherCodes);
+    renderTeachers();
+  }else{
+    const before = selectedTeacherCodes.slice();
+    const printCodes = normalizeTeacherSelection(codes);
+    selectedTeacherCodes = printCodes;
+    renderTeachers();
+    setTimeout(()=>{
+      window.print();
+      selectedTeacherCodes = before;
+      renderTeachers();
+    },200);
+  }
+}
+
+async function bulkWriteSchedule(){
+  const id=tab==='status'?'statusMsg':'teachersMsg';
+  try{
+    const rows=await rest('winter_2026_availability?select=teacher_code,teacher_name,date,slot_index,value,school&school=eq.'+encodeURIComponent(school));
+    const active=await rest('teachers?select=code&active=eq.true');
+    const codes=new Set(active.map(r=>String(r.code)));
+    const quote=v=>'"'+String(v??'').replaceAll('"','""')+'"';
+    const data=rows.filter(r=>codes.has(String(r.teacher_code))&&(r.value==='○'||r.value==='△')).sort((x,y)=>x.date.localeCompare(y.date)||x.slot_index-y.slot_index||x.teacher_code.localeCompare(y.teacher_code));
+    if(!data.length){msg(id,'対象の出勤可能日がありません。',false);return;}
+    const lines=[['校舎','日付','開始時刻','講師番号','講師氏名','可否'],...data.map(r=>[r.school,r.date,timeShort[r.slot_index],r.teacher_code,r.teacher_name,r.value])];
+    const blob=new Blob(['\uFEFF'+lines.map(r=>r.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
+    const link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download='冬休み出勤可能日_'+school+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+    msg(id,'出勤可能日CSVを出力しました。時間割の担当欄への直接転記は準備中です。',true);
+  }catch(e){msg(id,'CSV出力できません。\n'+(e.message||String(e)),false);}
+}
+function setImportBusy(isBusy, text){
+  const b1 = $('syncTeachersFromSheet');
+  const b2 = $('importTeachers');
+  if(b1) b1.disabled = isBusy;
+  if(b2) b2.disabled = isBusy;
+  if(text) msg('teacherMasterMsg', text, true);
+}
+
+function extractSheetIdAndGid(url){
+  const s = String(url || '');
+  const idMatch = s.match(/\/d\/([^/]+)/);
+  const gidMatch = s.match(/[?&#]gid=([0-9]+)/);
+  return {
+    id: idMatch ? idMatch[1] : '',
+    gid: gidMatch ? gidMatch[1] : '0'
+  };
+}
+
+function parseCsvLine(line){
+  const out = [];
+  let cur = '';
+  let inQ = false;
+  for(let i=0;i<line.length;i++){
+    const ch = line[i];
+    if(ch === '"'){
+      if(inQ && line[i+1] === '"'){ cur += '"'; i++; }
+      else inQ = !inQ;
+    }else if(ch === ',' && !inQ){
+      out.push(cur);
+      cur = '';
+    }else{
+      cur += ch;
+    }
+  }
+  out.push(cur);
+  return out;
+}
+
+function parseCsv(text){
+  const rows = [];
+  let row = [];
+  let cur = '';
+  let inQ = false;
+  const s = String(text || '').replace(/\r\n/g,'\n').replace(/\r/g,'\n');
+  for(let i=0;i<s.length;i++){
+    const ch = s[i];
+    if(ch === '"'){
+      if(inQ && s[i+1] === '"'){ cur += '"'; i++; }
+      else inQ = !inQ;
+    }else if(ch === ',' && !inQ){
+      row.push(cur);
+      cur = '';
+    }else if(ch === '\n' && !inQ){
+      row.push(cur);
+      rows.push(row);
+      row = [];
+      cur = '';
+    }else{
+      cur += ch;
+    }
+  }
+  if(cur || row.length){ row.push(cur); rows.push(row); }
+  return rows;
+}
+
+function rowsToTeachers(rows){
+  const result = [];
+  rows.forEach(cols=>{
+    const code = String(cols[0] || '').trim();
+    const name = String(cols[1] || '').trim();
+    const activeFlag = String(cols[3] || '').trim();
+    const email = String(cols[15] || '').trim();
+
+    if(!code || !name) return;
+    if(code === 'コード' || name === '氏名') return;
+
+    const isActive = activeFlag === '1';
+    const row = {
+      code: code,
+      name: name,
+      email: email || null,
+      active: isActive
+    };
+    if(!isActive){
+      const d = new Date();
+      row.retired_at = d.getFullYear() + '/' + String(d.getMonth()+1).padStart(2,'0') + '/' + String(d.getDate()).padStart(2,'0');
+    }else{
+      row.retired_at = null;
+    }
+    result.push(row);
+  });
+  return result;
+}
+
+async function syncTeachersFromSheetUrl(){
+  try{
+    const info = extractSheetIdAndGid($('teacherMasterUrl').value);
+    if(!info.id){
+      msg('teacherMasterMsg','GoogleスプレッドシートURLを確認してください。',false);
+      return;
+    }
+
+    if(!confirm('Googleスプレッドシートから講師マスターを同期します。よろしいですか？')) return;
+
+    setImportBusy(true,'Googleスプレッドシートから取得中...');
+    await autoBackup('講師マスターURL同期前');
+
+    const csvUrl = 'https://docs.google.com/spreadsheets/d/' + info.id + '/gviz/tq?tqx=out:csv&gid=' + info.gid + '&_=' + Date.now();
+    const res = await fetch(csvUrl);
+    if(!res.ok) throw new Error('Googleシートを取得できません。共有設定または公開設定を確認してください。');
+
+    const csv = await res.text();
+    const rows = parseCsv(csv);
+    const teachers = rowsToTeachers(rows);
+
+    if(teachers.length === 0){
+      msg('teacherMasterMsg','同期対象がありません。A列コード・B列氏名・P列メールを確認してください。',false);
+      return;
+    }
+
+    await rest('teachers', {
+      method:'POST',
+      body: JSON.stringify(teachers),
+      headers:{Prefer:'resolution=merge-duplicates'}
+    });
+
+    const activeCount = teachers.filter(t=>t.active).length;
+    const inactiveCount = teachers.length - activeCount;
+    msg('teacherMasterMsg','講師マスターを同期しました。合計：'+teachers.length+'名 / 有効：'+activeCount+'名 / 無効：'+inactiveCount+'名',true);
+    await loadTeacherMaster();
+    setImportBusy(false);
+  }catch(e){
+    setImportBusy(false);
+    msg('teacherMasterMsg','URL同期できませんでした。\n'+(e.message||String(e))+'\n\n下の貼り付け方式を使ってください。',false);
+  }
+}
+
+
+function parseTeacherPaste(text){
+  const lines = String(text || '').split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+  const rows = [];
+
+  lines.forEach(line=>{
+    const cols = line.split('\t');
+    const code = String(cols[0] || '').trim();
+    const name = String(cols[1] || '').trim();
+    const activeFlag = String(cols[3] || '').trim();
+    const email = String(cols[15] || '').trim();
+
+    if(!code || !name) return;
+    if(code === 'コード' || name === '氏名') return;
+
+    const isActive = activeFlag === '1';
+    const row = {
+      code: code,
+      name: name,
+      email: email || null,
+      active: isActive
+    };
+    if(!isActive){
+      const d = new Date();
+      row.retired_at = d.getFullYear() + '/' + String(d.getMonth()+1).padStart(2,'0') + '/' + String(d.getDate()).padStart(2,'0');
+    }else{
+      row.retired_at = null;
+    }
+    rows.push(row);
+  });
+
+  return rows;
+}
+
+async function importTeachersFromPaste(){
+  try{
+    const text = $('teacherPaste').value;
+    const rows = parseTeacherPaste(text);
+
+    if(rows.length === 0){
+      msg('teacherMasterMsg','登録対象がありません。A列コード・B列氏名を含めて、A〜P列を貼り付けてください。',false);
+      return;
+    }
+
+    const activeCount = rows.filter(t=>t.active).length;
+    const inactiveCount = rows.length - activeCount;
+    if(!confirm(rows.length + '名を講師として同期します。\n有効：' + activeCount + '名 / 無効：' + inactiveCount + '名\nよろしいですか？')) return;
+
+    setImportBusy(true,'一括登録中...');
+    await autoBackup('講師マスター貼り付け同期前');
+
+    await rest('teachers', {
+      method:'POST',
+      body: JSON.stringify(rows),
+      headers:{Prefer:'resolution=merge-duplicates'}
+    });
+
+    msg('teacherMasterMsg','一括同期しました。合計：'+rows.length+'名 / 有効：'+activeCount+'名 / 無効：'+inactiveCount+'名',true);
+    await loadTeacherMaster();
+    setImportBusy(false);
+  }catch(e){
+    setImportBusy(false);
+    msg('teacherMasterMsg','一括登録できません。\n'+(e.message||String(e)),false);
+  }
+}
+
+
+$('schoolS').onclick=()=>setSchool('神領');
+$('schoolO').onclick=()=>setSchool('大手町');
+$('tabSlots').onclick=()=>setTab('slots');
+$('tabTeachers').onclick=()=>setTab('teachers');
+$('tabStatus').onclick=()=>setTab('status');
+$('tabTeacherMaster').onclick=()=>setTab('master');
+$('tabBackup').onclick=()=>setTab('backup');
+$('makeRange').onclick=makeRange;
+$('addDay').onclick=addDay;
+$('saveSlots').onclick=saveSlots;
+$('reloadSlots').onclick=loadSlots;
+$('copySlotsFromSchool').onclick=copySlotsFromOtherSchool;
+$('reloadDeadline').onclick=()=>loadDeadline(true);
+$('saveDeadline').onclick=saveDeadline;
+$('deadlineDate').onchange=updateDeadlineLabel;
+$('deadlineDisplayBtn').onclick=openDeadlinePicker;
+$('reloadTeachers').onclick=loadTeachersView;
+$('selectDisplayBtn').onclick=()=>openTeacherSelect('display');
+$('printBtn').onclick=()=>openTeacherSelect('print');
+$('transferScheduleBtn').onclick=bulkWriteSchedule;
+$('teacherSelectClose').onclick=closeTeacherSelect;
+$('teacherSelectCloseTop').onclick=closeTeacherSelect;
+$('teacherAllOn').onclick=()=>teacherSelectAll(true);
+$('teacherAllOff').onclick=()=>teacherSelectAll(false);
+$('teacherSelectSaveTop').onclick=runTeacherSelect;
+$('teacherSelectRun').onclick=runTeacherSelect;
+$('teacherChecks').addEventListener('change',updateTeacherSelectSummary);
+$('teacherSearch').addEventListener('input',filterTeacherChecks);
+$('addTeacher').onclick=addTeacher;
+$('reloadStatus').onclick=loadStatusView;
+$('printStatus').onclick=()=>window.print();
+$('transferScheduleFromStatusBtn').onclick=bulkWriteSchedule;
+$('reloadTeacherMaster').onclick=loadTeacherMaster;
+$('showActiveTeachers').onchange=loadTeacherMaster;
+$('showInactiveTeachers').onchange=loadTeacherMaster;
+$('syncTeachersFromSheet').onclick=syncTeachersFromSheetUrl;
+$('importTeachers').onclick=importTeachersFromPaste;
+$('clearTeacherPaste').onclick=()=>{$('teacherPaste').value='';};
+$('makeManualBackup').onclick=downloadCurrentBackup;
+$('restoreLatestAuto').onclick=restoreLatestAutoBackup;
+$('restoreFromFile').onclick=restoreFromFile;
+$('showBackupInfo').onclick=showLatestBackupInfo;
+
+$('adminLogout').onclick=logoutAdmin;
+startAdmin();
+</script>
+</body>
+</html>
