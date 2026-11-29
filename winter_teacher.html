@@ -346,12 +346,49 @@ async function completeTeacherLogin(){
   await loadDeadlineNotice();
 }
 
+let availabilityBaseline={}, availabilitySyncing=false, availabilitySaving=false;
+
+function availabilityKeyEqual(a,b){return (a||'')===(b||'');}
+function mergeAvailability(base,draft,latest,locked){
+  const merged={...latest};let conflicts=0,remoteChanges=0;
+  for(const key of new Set([...Object.keys(base),...Object.keys(draft),...Object.keys(latest)])){
+    const localChange=!availabilityKeyEqual(base[key],draft[key]);
+    const remoteChange=!availabilityKeyEqual(base[key],latest[key]);
+    if(remoteChange)remoteChanges++;
+    if(!locked&&localChange){
+      if(remoteChange&&!availabilityKeyEqual(draft[key],latest[key])){conflicts++;continue;}
+      if(draft[key])merged[key]=draft[key];else delete merged[key];
+    }
+  }
+  return {merged,conflicts,remoteChanges};
+}
+
+async function fetchAvailability(){
+  const rows=await rest('winter_2026_availability?select=school,teacher_code,date,slot_index,value&school=eq.'+encodeURIComponent(school)+'&teacher_code=eq.'+encodeURIComponent(teacher.code));
+  const out={};(rows||[]).forEach(r=>{out[r.date+'|'+r.slot_index]=r.value});return out;
+}
 async function loadData(){
-  days = await rest('winter_2026_class_days?select=school,date,slots&school=eq.' + encodeURIComponent(school) + '&order=date.asc');
-  const rows = await rest('winter_2026_availability?select=school,teacher_code,date,slot_index,value&school=eq.' + encodeURIComponent(school) + '&teacher_code=eq.' + encodeURIComponent(teacher.code));
-  avail={};
-  (rows||[]).forEach(r=>{avail[r.date+'|'+r.slot_index]=r.value});
-  render();
+  days=await rest('winter_2026_class_days?select=school,date,slots&school=eq.'+encodeURIComponent(school)+'&order=date.asc');
+  avail=await fetchAvailability();
+  availabilityBaseline={...avail};render();
+}
+async function syncAvailability(force=false){
+  if(!teacher||availabilitySyncing||(!force&&availabilitySaving))return null;
+  availabilitySyncing=true;
+  try{
+    const latest=await fetchAvailability();
+    const result=mergeAvailability(availabilityBaseline,avail,latest,isDeadlinePassed());
+    availabilityBaseline={...latest};
+    if(result.remoteChanges||(isDeadlinePassed()&&Object.keys({...avail,...latest}).some(k=>!availabilityKeyEqual(avail[k],latest[k])))){
+      avail=result.merged;render();
+      if(!isDeadlinePassed())showMsg('saveMsg',result.conflicts?'教室で変更された枠を最新の状態に更新しました。ほかの未保存の変更は保持しています。内容を確認してから保存してください。':'教室で変更された最新の出勤予定を反映しました。',true);
+    }
+    return result;
+  }finally{availabilitySyncing=false;}
+}
+async function refreshTeacherView(){
+  if(!teacher||$('main').classList.contains('hidden')||availabilitySaving||availabilitySyncing)return;
+  try{await refreshDeadline();await syncAvailability();}catch(e){console.warn('availability update error',e);}
 }
 
 function render(){
@@ -379,7 +416,7 @@ function render(){
 }
 
 function toggle(key){
-  if(isDeadlinePassed()){applyDeadlineState();return;}
+  if(availabilitySaving||isDeadlinePassed()){applyDeadlineState();return;}
   const current=avail[key]||'';
   if(current==='') avail[key]='○';
   else if(current==='○') avail[key]='△';
@@ -388,6 +425,8 @@ function toggle(key){
 }
 
 async function save(){
+  if(availabilitySaving||availabilitySyncing)return;
+  availabilitySaving=true;
   try{
     if(!(await checkTeacherStillActive())){
       showMsg('saveMsg', inactiveMessage, false);
@@ -402,20 +441,26 @@ async function save(){
       applyDeadlineState();
       return;
     }
+    const sync=await syncAvailability(true);
+    if(!sync||sync.remoteChanges){showMsg('saveMsg','教室で変更された最新の回答を反映しました。内容を確認し、必要な場合はもう一度保存してください。',true);return;}
     showPopup('保存と送信しています。');
     showMsg('saveMsg','保存と送信しています。',true);
-    await rest('winter_2026_availability?school=eq.'+encodeURIComponent(school)+'&teacher_code=eq.'+encodeURIComponent(teacher.code),{method:'DELETE'});
-    const rows=Object.entries(avail).map(([key,value])=>{
+    const changed=Object.keys({...availabilityBaseline,...avail}).filter(key=>!availabilityKeyEqual(availabilityBaseline[key],avail[key]));
+    for(const key of changed){
       const [date,slot]=key.split('|');
-      return {school:school,teacher_code:teacher.code,teacher_name:teacher.name,date,slot_index:Number(slot),value};
-    });
-    if(rows.length>0) await rest('winter_2026_availability',{method:'POST',body:JSON.stringify(rows)});
+      const filter='school=eq.'+encodeURIComponent(school)+'&teacher_code=eq.'+encodeURIComponent(teacher.code)+'&date=eq.'+encodeURIComponent(date)+'&slot_index=eq.'+Number(slot);
+      if(availabilityBaseline[key])await rest('winter_2026_availability?'+filter+'&value=eq.'+encodeURIComponent(availabilityBaseline[key]),{method:'DELETE'});
+      if(avail[key])await rest('winter_2026_availability',{method:'POST',body:JSON.stringify({school:school,teacher_code:teacher.code,teacher_name:teacher.name,date,slot_index:Number(slot),value:avail[key]})});
+    }
+    const latest=await fetchAvailability();
+    if(changed.some(key=>!availabilityKeyEqual(latest[key],avail[key])))throw new Error('最新の回答と一致しません。再読み込みして確認してください。');
+    avail=latest;availabilityBaseline={...latest};render();
     showMsg('saveMsg','保存・送信しました。',true);
     hidePopup('保存・送信しました。');
   }catch(e){
     const p=document.getElementById('savePopup'); if(p) p.style.display='none';
     showMsg('saveMsg','保存できません。\n'+(e.message||String(e)),false);
-  }
+  }finally{availabilitySaving=false;}
 }
 
 async function logout(){
@@ -467,8 +512,8 @@ $('topBackBtn').addEventListener('click',goTop);
 $('helpToggle').addEventListener('click',()=>{const h=$('helpText');h.classList.toggle('hidden');$('helpToggle').textContent=h.classList.contains('hidden')?'○・△の説明を表示':'○・△の説明を隠す';});
 $('deadlineClose').addEventListener('click', closeDeadlinePopup);
 
-setInterval(()=>{if(teacher && !$('main').classList.contains('hidden')) refreshDeadline();},60000);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden && teacher && !$('main').classList.contains('hidden')) refreshDeadline();});
+setInterval(()=>{if(!document.hidden)refreshTeacherView();},15000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshTeacherView();});
 document.addEventListener('DOMContentLoaded',()=>{
   const savedSchool=localStorage.getItem('step_teacher_school');
   if(savedSchool) setSchool(savedSchool);
