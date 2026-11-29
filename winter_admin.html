@@ -235,6 +235,8 @@ input[type=file]{font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radi
     <h2>先生別一覧</h2>
     <div class="row noPrint">
       <button id="reloadTeachers" class="gray" type="button">再読み込み</button>
+      <button id="adminEditAvailability" class="blue" type="button">講師の回答を変更する</button>
+      <span id="adminEditHint" class="noPrint" style="display:none;font-weight:800;color:#9a3412">編集モード：各枠をクリック（空欄→○→△→空欄）。締切後も変更できます。</span>
       <button id="selectDisplayBtn" class="blue" type="button">表示する先生を選択</button>
       <button id="printBtn" class="gray" type="button">印刷する先生を選択</button>
       <button id="transferScheduleBtn" class="orange" type="button" style="min-height:72px;padding:16px 30px;font-size:19px;line-height:1.2">時間割へ一括入力</button><div style="display:flex;flex-direction:column;gap:8px"><label style="font-weight:900"><input id="includeConditionalTeachers" type="checkbox" checked>△も仮入力する</label><label style="font-weight:900"><input id="overwriteTeachers" type="checkbox" checked>最新回答で担当欄を更新</label></div><a class="blue" style="display:inline-block;text-decoration:none;padding:12px;border-radius:9px;color:white;font-weight:bold" href="https://docs.google.com/spreadsheets/d/1a20-wWWmTgzXDR7J0cO2VNZUWE9o171GcO-708mLjnA/edit?gid=2026112901#gid=2026112901" target="_blank" rel="noopener noreferrer">神領時間割を開く</a><a class="blue" style="display:inline-block;text-decoration:none;padding:12px;border-radius:9px;color:white;font-weight:bold" href="https://docs.google.com/spreadsheets/d/1a20-wWWmTgzXDR7J0cO2VNZUWE9o171GcO-708mLjnA/edit?gid=2026112902#gid=2026112902" target="_blank" rel="noopener noreferrer">大手町時間割を開く</a><button id="csvScheduleBtn" class="gray" type="button">CSV出力</button>
@@ -360,6 +362,7 @@ let tab = 'slots';
 let slotConfig = [];
 let teachers = [];
 let availability = [];
+let adminEditMode=false, adminAvailabilityBusy=false;
 let selectedTeacherCodes = [];
 let selectMode = 'display';
 
@@ -861,7 +864,7 @@ function renderTeachers(){
           h+='<td>ー</td>';
         }else{
           const row=availability.find(a=>a.teacher_code===t.code&&a.date===d.date&&Number(a.slot_index)===i);
-          h+='<td>'+markHtml(row?row.value:'')+'</td>';
+          h+=adminEditMode?'<td><button type="button" class="adminSlotEdit" data-code="'+escapeHtml(String(t.code))+'" data-date="'+escapeHtml(d.date)+'" data-slot="'+i+'" style="min-width:46px;background:#fff7ed;border:1px solid #fdba74;color:#111827">'+(row?row.value:'－')+'</button></td>':'<td>'+markHtml(row?row.value:'')+'</td>';
         }
       }
 
@@ -875,6 +878,33 @@ function renderTeachers(){
   $('teachersArea').innerHTML='<div class="noPrint" style="font-weight:900;color:#1565c0;margin-bottom:10px">'+prefix+'</div>'+h;
 }
 
+
+function setAdminEditMode(enabled){
+  adminEditMode=enabled;
+  $('adminEditAvailability').textContent=enabled?'回答の編集を終了':'講師の回答を変更する';
+  $('adminEditHint').style.display=enabled?'':'none';
+  renderTeachers();
+}
+async function adminChangeAvailability(button){
+  if(!adminEditMode||adminAvailabilityBusy)return;
+  const selectedSchool=school,code=String(button.dataset.code),date=String(button.dataset.date),slot=Number(button.dataset.slot);
+  const t=teachers.find(x=>String(x.code)===code),d=slotConfig.find(x=>x.date===date);
+  if(!t||!d||!d.slots[slot])return;
+  const filter='school=eq.'+encodeURIComponent(selectedSchool)+'&teacher_code=eq.'+encodeURIComponent(code)+'&date=eq.'+encodeURIComponent(date)+'&slot_index=eq.'+slot;
+  adminAvailabilityBusy=true;button.disabled=true;
+  try{
+    const old=await rest('winter_2026_availability?select=value&'+filter);
+    const before=old[0]?.value||'',next=before===''?'○':before==='○'?'△':'';
+    if(!confirm(t.name+'先生 '+selectedSchool+'校 '+date+' '+timeShort[slot]+'： '+(before||'空欄')+' → '+(next||'空欄')+' に変更しますか？'))return;
+    if(next){
+      await rest('winter_2026_availability?on_conflict=school,teacher_code,date,slot_index',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=representation'},body:JSON.stringify({school:selectedSchool,teacher_code:code,teacher_name:t.name,date,slot_index:slot,value:next})});
+    }else await rest('winter_2026_availability?'+filter,{method:'DELETE'});
+    const check=await rest('winter_2026_availability?select=value&'+filter);
+    if((check[0]?.value||'')!==next)throw new Error('保存結果が一致しません。');
+    if(school===selectedSchool&&tab==='teachers'){await loadTeachersView();msg('teachersMsg','管理者による変更を保存しました。',true);}
+  }catch(e){msg('teachersMsg','変更できません：'+(e.message||String(e)),false);}
+  finally{adminAvailabilityBusy=false;button.disabled=false;}
+}
 
 async function loadStatusView(){
   msg('statusMsg','読み込み中...',true);
@@ -1644,6 +1674,8 @@ $('reloadTeachers').onclick=loadTeachersView;
 $('selectDisplayBtn').onclick=()=>openTeacherSelect('display');
 $('printBtn').onclick=()=>openTeacherSelect('print');
 $('transferScheduleBtn').onclick=bulkWriteSchedule;
+$('adminEditAvailability').onclick=()=>setAdminEditMode(!adminEditMode);
+$('teachersArea').addEventListener('click',e=>{const b=e.target.closest('.adminSlotEdit');if(b)adminChangeAvailability(b);});
 $('csvScheduleBtn').onclick=downloadScheduleCsv;
 $('csvScheduleFromStatusBtn').onclick=downloadScheduleCsv;
 $('teacherSelectClose').onclick=closeTeacherSelect;
