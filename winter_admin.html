@@ -158,7 +158,8 @@ input[type=file]{font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radi
 <div id="authGate" class="authGate hidden">
   <div class="authCard">
     <h2>STEPスタッフログインが必要です。</h2>
-    <p>STEP資産管理で共通ログインしてから、管理者向けアプリを開いてください。</p>
+    <p>この画面でSTEPスタッフ共通認証をやり直せます。資産管理台帳に戻る必要はありません。</p>
+    <form id="adminReLoginForm"><label for="adminLoginCode">講師番号</label><input id="adminLoginCode" autocomplete="username" required><label for="adminLoginPassword">パスワード</label><input id="adminLoginPassword" type="password" autocomplete="current-password" required><button class="blue" id="adminReLoginBtn" type="submit">ログインして管理画面を開く</button></form>
     <a class="blue" href="https://stepkobetsu-hub.github.io/step-system-registry/" style="display:inline-block;text-decoration:none">STEP資産管理へ戻る</a>
     <div id="authMsg" class="msg"></div>
   </div>
@@ -357,6 +358,7 @@ const SUPABASE_KEY = 'sb_publishable_1si6OSrS0AGP19FstAudug_ErlLMMqX';
 const ADMIN_SESSION_KEY = 'step_teacher_schedule_admin_session';
 const ADMIN_STEP_BINDING_KEY = 'step_teacher_schedule_admin_step_binding';
 const STEP_STAFF_AUTH_KEY = 'stepStaffAppAuth';
+const STEP_STAFF_LOGIN_API = "https://script.google.com/macros/s/AKfycbypkUc0MqZ07E7pZRglNPeRM56WbCcuWaLpRzi9bVFcPklHDxaaLC7GfzG6ozTGCbEX/exec";
 const STEP_REVERIFY_INTERVAL_MS = 5 * 60 * 1000;
 const STEP_REGISTRY_URL = 'https://stepkobetsu-hub.github.io/step-system-registry/';
 let adminSession = null;
@@ -473,6 +475,8 @@ function showStepLoginRequired(message){
   $('adminApp').classList.add('hidden');
   $('adminLogout').classList.add('hidden');
   $('authGate').classList.remove('hidden');
+  const previous=getStepStaffAuth();
+  if(!$('adminLoginCode').value) $('adminLoginCode').value=String(previous?.code||'');
   msg('authMsg',message||'',false);
 }
 
@@ -489,6 +493,32 @@ async function requestAdminSession(systemPortalSessionToken){
   return data.session.access_token;
 }
 
+async function reLoginAdmin(event){
+  event.preventDefault();
+  const button=$('adminReLoginBtn');
+  if(button.disabled)return;
+  button.disabled=true;
+  const code=$('adminLoginCode').value.trim(), password=$('adminLoginPassword').value;
+  msg('authMsg','スタッフ認証中…');
+  try{
+    const response=await fetch(STEP_STAFF_LOGIN_API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'staffLogin',code,password,systemPortalSessionToken:''}),redirect:'follow'});
+    const out=await response.json().catch(()=>null);
+    if(!response.ok||out?.success!==true||!out.systemPortalSessionToken||!['2','3','4'].includes(String(out.permissionLevel)))throw new Error(out?.error||'スタッフ認証に失敗しました。講師番号・パスワード・権限を確認してください。');
+    const token=await requestAdminSession(String(out.systemPortalSessionToken));
+    const user=await fetch(SUPABASE_URL+'/auth/v1/user',{headers:{apikey:SUPABASE_KEY,Authorization:'Bearer '+token}});
+    const data=user.ok?await user.json():null;
+    if(data?.app_metadata?.schedule_admin!==true)throw new Error('管理者権限を確認できませんでした。');
+    setLocalStorageSafely(STEP_STAFF_AUTH_KEY,JSON.stringify({code,name:out.name||'',permissionLevel:out.permissionLevel,systemPortalSessionToken:out.systemPortalSessionToken,systemPortalExpiresAt:out.systemPortalExpiresAt||'',savedAt:new Date().toISOString()}));
+    $('adminLoginPassword').value='';
+    openAdminAfterVerification();
+  }catch(e){showStepLoginRequired(e.message||'再ログインできませんでした。');}
+  finally{$('adminLoginPassword').value='';button.disabled=false;}
+}
+function openAdminAfterVerification(){
+  $('authGate').classList.add('hidden');$('adminApp').classList.remove('hidden');$('adminLogout').classList.remove('hidden');
+  loadSlots();
+  setTimeout(()=>autoBackup('画面起動時の自動バックアップ'),1800);
+}
 async function startAdmin(){
   // 旧版の大容量localStorageバックアップを先にIndexedDBへ移し、認証用の保存枠を確保します。
   await migrateLegacyBackup();
@@ -505,9 +535,7 @@ async function startAdmin(){
   if(!user||user.app_metadata?.schedule_admin!==true){
     showStepLoginRequired('管理者権限を確認できませんでした。');return;
   }
-  $('authGate').classList.add('hidden');$('adminApp').classList.remove('hidden');$('adminLogout').classList.remove('hidden');
-  loadSlots();
-  setTimeout(()=>autoBackup('画面起動時の自動バックアップ'),1800);
+  openAdminAfterVerification();
 }
 
 async function logoutAdmin(){
@@ -1755,7 +1783,8 @@ $('restoreFromFile').onclick=restoreFromFile;
 $('showBackupInfo').onclick=showLatestBackupInfo;
 
 $('adminLogout').onclick=logoutAdmin;
-startAdmin();
+$('adminReLoginForm').addEventListener('submit',reLoginAdmin);
+startAdmin().catch(e=>showStepLoginRequired(e.message||'認証サーバーに接続できませんでした。'));
 </script>
 </body>
 </html>
