@@ -47,3 +47,7 @@ STEPスタッフ共通認証APIの `verifySystemPortal` でトークンと最新
 - 新しい共通トークンは `admin-login` の `verifySystemPortal` で検証し、権限2・3・4およびサーバー発行の `app_metadata.schedule_admin` を確認した場合のみ管理画面を表示する。パスワードを新たに端末保存しない。既存RLSを維持する。
 - 春期は未作成。新規作成時は修正済みの管理画面の認証処理を引き継ぎ、春期専用の時間割・回答保存先を設定する。夏期・冬期の回答を流用しない。
 - 公開前に未ログイン、期限切れ、正常ログイン、権限外、再読み込みの各ケースを確認する。
+
+## 春期管理画面の専用アイコン
+
+春期管理画面の新規作成時は、登録済みの `spring_admin_icon.svg` をファビコンとして使用する（`<link rel="icon" type="image/svg+xml" href="spring_admin_icon.svg">`）。
