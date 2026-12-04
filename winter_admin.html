@@ -147,6 +147,10 @@ input[type=file]{font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radi
 @media(prefers-reduced-motion:reduce){#adminEditAvailability.dirty{animation:none;outline:3px solid #c62828;outline-offset:3px}}
 .adminSlotEdit{font-size:21px;line-height:1.2;text-align:center;min-height:40px}.adminSlotEdit option{font-size:20px}
 .adminSlotEdit.pending{outline:2px solid #c62828;outline-offset:1px}
+.studentTimetable{margin:12px 0;padding:16px;border:2px solid #2563eb}
+.studentTimetableAction{display:block;width:100%;min-height:64px;margin-top:10px;padding:14px;border-radius:12px;font-size:clamp(18px,3vw,26px);font-weight:800;color:#fff}
+#studentTimetableUpdate{background:#a84411}
+#studentTimetableStatus.error{color:#991b1b}
 </style>
 </head>
 <body>
@@ -176,15 +180,16 @@ input[type=file]{font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radi
     </nav>
   </div>
 
-  <section class="card noPrint" style="margin:12px 0;padding:16px;border:2px solid #2563eb">
-    <button id="studentTimetableCreate" class="blue" type="button" aria-expanded="false" aria-controls="studentTimetablePanel" style="display:block;width:100%;min-height:84px;font-size:clamp(19px,3vw,28px);font-weight:900;padding:18px;border-radius:12px;background:#1d4ed8;color:white">① 生徒時間割を作成する（講師担当なし）</button>
-    <div id="studentTimetablePanel" class="hidden" style="padding:14px 0 0">
-      <p style="font-weight:800;margin:0 0 8px">生徒時間割の作成・変更反映</p>
-      <p>個別時間割のG3に生徒コードを入力してください。中学生は個別シートを優先し、個別シートがなければ学年共通時間割を使用します。</p>
-      <p style="color:#92400e;font-weight:700">自動作成・変更反映は接続準備中です。現在は下の時間割を開いて確認し、ChatGPTに作成・変更反映を依頼してください。この画面から既存の時間割や講師担当は消去されません。</p>
-      <div class="row"><a class="topTimetableLink" href="https://docs.google.com/spreadsheets/d/1a20-wWWmTgzXDR7J0cO2VNZUWE9o171GcO-708mLjnA/edit#gid=2026112901" target="_blank" rel="noopener noreferrer">神領校の時間割を開く</a><a class="topTimetableLink otemachi" href="https://docs.google.com/spreadsheets/d/1a20-wWWmTgzXDR7J0cO2VNZUWE9o171GcO-708mLjnA/edit#gid=2026112902" target="_blank" rel="noopener noreferrer">大手町校の時間割を開く</a></div>
-      <button id="copyStudentTimetableRequest" class="gray" type="button">変更反映の依頼文をコピー</button><span id="studentTimetableCopyMsg" role="status" style="margin-left:8px"></span>
-    </div>
+  <section class="card noPrint studentTimetable">
+    <label for="studentTimetableSchool">対象校舎</label>
+    <select id="studentTimetableSchool">
+      <option value="both">両校</option>
+      <option value="神領">神領校</option>
+      <option value="大手町">大手町校</option>
+    </select>
+    <button id="studentTimetableCreate" class="studentTimetableAction blue" type="button">① 生徒時間割を新規作成する（講師担当なし）</button>
+    <button id="studentTimetableUpdate" class="studentTimetableAction" type="button">② 生徒時間割の変更を反映する</button>
+    <p id="studentTimetableStatus" role="status" hidden></p>
   </section>
   <div class="row tabs noPrint">
     <button id="tabSlots" class="tab active" type="button">授業枠設定</button>
@@ -368,6 +373,7 @@ const SUPABASE_KEY = 'sb_publishable_1si6OSrS0AGP19FstAudug_ErlLMMqX';
 // Build Supabase Ver.3.3.2
 const ADMIN_SESSION_KEY = 'step_teacher_schedule_admin_session';
 const ADMIN_STEP_BINDING_KEY = 'step_teacher_schedule_admin_step_binding';
+const WINTER_TIMETABLE_TRANSFER_URL = "https://script.google.com/macros/s/AKfycbwDIU8fJYPuZK-9rpP0judLF8i25Plkq2MzGH61v5T2ViEym53vAzKTh5I_G2BaOa-5rQ/exec";
 const STEP_STAFF_AUTH_KEY = 'stepStaffAppAuth';
 const STEP_STAFF_LOGIN_API = "https://script.google.com/macros/s/AKfycbypkUc0MqZ07E7pZRglNPeRM56WbCcuWaLpRzi9bVFcPklHDxaaLC7GfzG6ozTGCbEX/exec";
 const STEP_REVERIFY_INTERVAL_MS = 5 * 60 * 1000;
@@ -1531,7 +1537,7 @@ async function bulkWriteSchedule(){
     const conditional=$((tab==='status')?'includeConditionalStatus':'includeConditionalTeachers')?.checked===true;
     const overwrite=$((tab==='status')?'overwriteStatus':'overwriteTeachers')?.checked===true;
     const form=document.createElement('form');
-    form.method='POST';form.action="https://script.google.com/macros/s/AKfycbwDIU8fJYPuZK-9rpP0judLF8i25Plkq2MzGH61v5T2ViEym53vAzKTh5I_G2BaOa-5rQ/exec";form.target='_self';
+    form.method='POST';form.action=WINTER_TIMETABLE_TRANSFER_URL;form.target='_self';
     for(const [name,value] of Object.entries({payload,conditional:conditional?'1':'0',overwrite:overwrite?'1':'0'})){
       const field=document.createElement('input');field.type='hidden';field.name=name;field.value=value;form.append(field);
     }
@@ -1796,8 +1802,48 @@ $('showBackupInfo').onclick=showLatestBackupInfo;
 $('adminLogout').onclick=logoutAdmin;
 $('adminReLoginForm').addEventListener('submit',reLoginAdmin);
 startAdmin().catch(e=>showStepLoginRequired(e.message||'認証サーバーに接続できませんでした。'));
-$('studentTimetableCreate').addEventListener('click',()=>{const panel=$('studentTimetablePanel');const open=panel.classList.contains('hidden');panel.classList.toggle('hidden',!open);$('studentTimetableCreate').setAttribute('aria-expanded',String(open));});
-$('copyStudentTimetableRequest').addEventListener('click',async()=>{const msg=$('studentTimetableCopyMsg');try{await navigator.clipboard.writeText('冬休み講習の生徒時間割の変更を反映してください。G3の生徒コードがある個別シートを優先し、変更のない生徒と既存の講師担当を保持してください。');msg.textContent='コピーしました。';}catch(e){msg.textContent='コピーできませんでした。ChatGPTに変更反映を依頼してください。';}});
+const studentTimetableButtons = [$('studentTimetableCreate'), $('studentTimetableUpdate')];
+
+function setStudentTimetableBusy(busy){
+  for(const button of studentTimetableButtons)button.disabled=busy;
+  $('studentTimetableSchool').disabled=busy;
+}
+
+function openStudentTimetablePreview(studentAction){
+  const status=$('studentTimetableStatus');
+  status.hidden=false;
+  status.classList.remove('error');
+  setStudentTimetableBusy(true);
+  try{
+    const stepToken=String(getStepStaffAuth()?.systemPortalSessionToken||'').trim();
+    if(!stepToken||$('adminApp').classList.contains('hidden'))throw new Error('STEP管理者としてログインしてください。');
+    const form=document.createElement('form');
+    form.method='POST';
+    form.action=WINTER_TIMETABLE_TRANSFER_URL;
+    for(const [name,value] of Object.entries({studentAction,school:$('studentTimetableSchool').value,stepToken})){
+      const field=document.createElement('input');
+      field.type='hidden';
+      field.name=name;
+      field.value=value;
+      form.append(field);
+    }
+    document.body.append(form);
+    status.textContent='確認画面を読み込み中…';
+    form.submit();
+    form.remove();
+  }catch(error){
+    setStudentTimetableBusy(false);
+    status.classList.add('error');
+    status.textContent=error.message;
+  }
+}
+
+$('studentTimetableCreate').addEventListener('click',()=>openStudentTimetablePreview('create'));
+$('studentTimetableUpdate').addEventListener('click',()=>openStudentTimetablePreview('update'));
+window.addEventListener('pageshow',()=>{
+  setStudentTimetableBusy(false);
+  $('studentTimetableStatus').hidden=true;
+});
 </script>
 </body>
 </html>

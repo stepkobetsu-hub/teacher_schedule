@@ -101,7 +101,7 @@ function winterTransfer(){
     const totals=Object.keys(WINTER_SHEETS).map(s=>s+'校：'+plan.out.filter(g=>g.school===s).length+'件').join('\n');
     const examples=plan.out.slice(0,12).map(g=>g.school+' '+g.date+' '+WINTER_SLOTS[g.slot]+' '+g.name).join('\n');
     if(ui.alert('仮担当の確認',totals+'\n既存担当を保持：'+plan.kept+'件\n未割当：'+plan.shortages.length+'件\n△：'+plan.conditional+'件\n結合未確認のため除外：'+read.warnings.length+'行\n\n入力例（最大12件）\n'+examples+'\n\n生徒のいない時間帯も担当欄に入力します。科目適性は別途確認してください。入力しますか？',ui.ButtonSet.YES_NO)!==ui.Button.YES)return;
-    const lock=LockService.getDocumentLock();lock.waitLock(20000);
+    const lock=LockService.getScriptLock();lock.waitLock(20000);
     try{
       const fresh=winterRead_(ss),again=winterPlan_(input,fresh.groups,useConditional);
       const signature=q=>JSON.stringify(q.out.map(g=>[g.school,g.row,g.col,g.name]));
@@ -163,6 +163,7 @@ function winterDirectPage_(title,message,js){
 function doGet(){return winterDirectPage_('冬休み時間割 一括入力','管理者画面の「時間割へ一括入力」から開いてください。','');}
 function doPost(e){
   try{
+    if(e?.parameter?.studentAction)return winterStudentPreview_(e.parameter);
     const raw=String(e&&e.parameter&&e.parameter.payload||'');
     if(!raw||raw.length>1000000)throw new Error('転記データがありません、または大きすぎます。');
     const yes=e.parameter.conditional==='1',overwrite=e.parameter.overwrite==='1';

@@ -51,3 +51,35 @@ STEPスタッフ共通認証APIの `verifySystemPortal` でトークンと最新
 ## 春期管理画面の専用アイコン
 
 春期管理画面の新規作成時は、登録済みの `spring_admin_icon.svg` をファビコンとして使用する（`<link rel="icon" type="image/svg+xml" href="spring_admin_icon.svg">`）。
+
+## 冬休みの生徒時間割の事前検証
+
+`season_student_timetable_audit.gs` は書き込みなしで、時間割マスターと講習シートから作った候補を両校の全体時間割と比較する。対象人数、既存・候補コマ数、追加・削除・日時変更・科目変更、担当の再確認件数を実行ログに表示する。
+
+1. 冬時間割の Apps Script プロジェクトで、既存の講師転記スクリプトに `season_student_timetable_plan.gs` と `season_student_timetable_audit.gs` を追加する。
+2. スクリプト プロパティの `SEASON_STUDENT_MASTER_ID` に、正式な生徒マスターのスプレッドシート ID を登録する。
+3. 両方のスプレッドシートにアクセスできるアカウントで、エディタから `auditWinter2026StudentTimetable` を実行し、実行ログを確認する。
+
+在籍候補の列構成は `時間割マスタ` 2 行目の「生徒番号」「氏名」「学年」「教室」「標準コース」を用いる。個別シートの G3 を優先し、見出しの校舎・学年と在籍候補が一致することを確認する。
+
+この検証は暫定ルールによる比較である。2026 年度冬期の通常授業のみの対象者、講習への参加区分、退塾の有効日および特別授業の確定ルールを照合するまで、候補コマを本番へ適用しない。
+
+### 管理画面との接続（検証ブランチ）
+
+- 既存の冬期 Apps Script プロジェクトに `season_student_timetable_write.gs` を追加し、更新した `winter_2026_timetable_transfer.gs` と読み取り用の2ファイルを同期する。高度な Google サービスの **Google Sheets API** を有効にする。
+- `SEASON_STUDENT_MASTER_ID` は読み取り専用比較と共通。必要な場合は、正本を照合した生徒番号ごとの参加区分をスクリプト プロパティ `SEASON_STUDENT_WINTER_2026_RULES` に JSON で保存する。`common` は学年共通、`existing` は既存の通常・特別授業を引き継ぐ、`excluded` は対象外。G3の個別シートを優先し、`excluded` は明示的な除外として扱う。`existing` の既存授業が無い場合は元の時間割を確認する。
+- 更新はG3で識別できた個別時間割と、参加区分を確認済みの学年共通時間割が対象になる。新規作成は対象校の未確定区分を表示する。両モードとも確認画面に差分と講師担当の再確認箇所を表示する。
+- 反映時は対象シートの非表示バックアップとセル値の更新を1回の Sheets API リクエストで行う。既存の結合、集計式、条件付き書式を使用する。期間外の既存授業、休校日、用途未確定のセルは保持する。講師担当は差分更新時に保持する。
+- 既存 GAS のデプロイURLを維持して更新し、テスト用コピーで確認してから管理画面を公開する。現在の変更は検証ブランチにあり、本番URLは以前の処理を使っている。
+
+### Apps Script API での同期
+
+貼り付けに代えて、編集・公開を許可された Google アカウントの OAuth 接続から
+`scripts/deploy-winter-apps-script.mjs` を実行できる。アクセストークンは実行環境の
+`STEP_APPS_SCRIPT_ACCESS_TOKEN` に一時設定する。必要なスコープは
+`https://www.googleapis.com/auth/script.projects` と
+`https://www.googleapis.com/auth/script.deployments`。認証情報をチャットやリポジトリに保存しない。
+
+1. `node scripts/deploy-winter-apps-script.mjs check` で対象プロジェクトと既存デプロイを確認する。
+2. `node scripts/deploy-winter-apps-script.mjs stage` で生徒時間割のソースと Sheets サービスを同期する。既存のソースを読み取って必要な箇所だけに変更を加える。この操作で公開バージョンは切り替わらない。
+3. テスト用ブックでの試験と Google 側の認可を行い、検証済みの Apps Script バージョンを指定して `node scripts/deploy-winter-apps-script.mjs publish <version>` を実行する。既存のデプロイ ID と公開 URL を引き継ぐ。

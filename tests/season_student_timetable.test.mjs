@@ -1,0 +1,126 @@
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+const context = vm.createContext({});
+vm.runInContext(readFileSync(new URL('../season_student_timetable_plan.gs', import.meta.url), 'utf8'), context);
+const { planSeasonStudentTimetable: plan, compareSeasonStudentTimetable: compare, discoverSeasonStudentSources: discover } = context;
+
+test('selects a new individual timetable by normalized code and includes a configured extra date', () => {
+  const student = { code:'9001', name:'テスト', school:'大手', grade:'中１', active:true };
+  const source = { school:'大手町', grade:'中１', values:[['','1月5日'],['13：00-14：15','英語']] };
+  const [individual] = discover([{
+    name:'任意の新規シート名',
+    values:[[], [], ['校名', '', '学年', '', '氏名', 'コード', '９００１'],
+      ['大手町', '', '中１'], ['', '1月5日'], ['13：00-14：15', '数学']]
+  }], {});
+  assert.equal(individual.code, '9001');
+  const result = plan([student], [source, individual], {
+    school:'大手町', start:'2026-12-20', end:'2027-01-04', extraIndividualDates:['2027-01-05']
+  });
+  assert.equal(result.lessons.length, 1);
+  assert.equal(result.lessons[0].subject, '数学');
+  assert.equal(result.lessons[0].date, '2027-01-05');
+  assert.equal(result.outside.length, 1);
+  assert.throws(() => plan([student], [source, individual, individual], {
+    school:'大手町', start:'2026-12-20', end:'2027-01-05'
+  }), /重複/);
+});
+
+test('detects changes without mutating confirmed assignments and reports no change on repeat', () => {
+  const base = { school:'神領', code:'9001', date:'2026-12-24', time:'13:00', subject:'英語' };
+  const existing = [
+    { ...base, teacher:'担当A' },
+    { ...base, time:'14:20', subject:'数学', teacher:'担当B' },
+    { ...base, time:'15:45', subject:'国語', teacher:'担当C' },
+    { ...base, time:'17:10', subject:'理科' }
+  ];
+  const desired = [
+    base,
+    { ...base, time:'14:20', subject:'社会' },
+    { ...base, time:'18:35', subject:'国語' },
+    { ...base, time:'20:00', subject:'算数' }
+  ];
+  const changes = Array.from(compare(existing, desired));
+  assert.deepEqual(changes.map(change => change.type), ['subject','move','remove','add']);
+  assert.deepEqual(changes.filter(change => change.teacherReview).map(change => change.before.teacher), ['担当B','担当C']);
+  assert.equal(existing[0].teacher, '担当A');
+  assert.equal(compare(desired, desired).length, 0);
+});
+
+vm.runInContext(readFileSync(new URL('../season_student_timetable_write.gs', import.meta.url), 'utf8'), context);
+const { placeSeasonStudentChanges_: place } = context;
+const oldSlot = {
+  school:'神領', row:5, column:3, date:'2026-12-24', time:'13:00',
+  label:'テスト（中１）', subject:'数学', teacher:'担当A', writable:true
+};
+const newSlot = {
+  ...oldSlot, row:8, date:'2026-12-25', label:'', subject:'', teacher:'担当B'
+};
+
+test('keeps both merged teacher cells out of edits and flags a move into an assigned slot', () => {
+  const after = { ...newSlot, name:'テスト', grade:'中１', subject:'数学' };
+  const result = place([{type:'move', before:oldSlot, after}], [oldSlot, newSlot], false);
+  assert.equal(result.blocked.length, 0);
+  assert.equal(result.edits.length, 2);
+  assert.equal(result.edits[0].label, '');
+  assert.equal(result.edits[1].label, oldSlot.label);
+  assert.equal(result.changes[0].teacherReview, true);
+  assert.equal(oldSlot.teacher, '担当A');
+  assert.equal(newSlot.teacher, '担当B');
+});
+
+test('blocks a move if available rows are formula or template cells', () => {
+  const after = { ...newSlot, name:'テスト', grade:'中１', subject:'数学' };
+  const result = place([{type:'move', before:oldSlot, after}], [oldSlot, {...newSlot, writable:false}], false);
+  assert.equal(result.blocked.length, 1);
+});
+
+test('prefers an empty teacher group and keeps unrelated student cells untouched', () => {
+  const after = { ...newSlot, name:'テスト', grade:'中１', subject:'数学' };
+  const free = { ...newSlot, row:9, teacher:'' };
+  const result = place([{type:'add', after}], [oldSlot, newSlot, free], false);
+  assert.equal(result.edits.length, 1);
+  assert.equal(result.edits[0].slot.row, free.row);
+  assert.equal(result.changes[0].teacherReview, false);
+});
+
+test('backs up the destination and writes only student cell values in one batch', () => {
+  const calls = [];
+  const record = {mode:'update', school:'神領', staff:'staff', token:'test token', signature:'fresh'};
+  const cache = {get:() => JSON.stringify(record), remove:() => calls.push('consumed')};
+  const sheet = {getSheetId:() => 2026112901};
+  const plan = {
+    ss:{getId:() => 'workbook', getSheets:() => [sheet], getSheetByName:() => sheet},
+    schools:['神領'], signature:'fresh', warnings:[], blocked:[], teacherClears:[],
+    edits:[{slot:{...oldSlot, sheetId:2026112901}, label:oldSlot.label, subject:'英語'}],
+    summary:{students:1, lessons:1, added:0, removed:0, moved:0, subjects:1}
+  };
+  Object.assign(context, {
+    WINTER_SHEETS:{'神領':'神領時間割'},
+    LockService:{getScriptLock:() => ({waitLock:() => {}, releaseLock:() => calls.push('released')})},
+    CacheService:{getUserCache:() => cache},
+    Utilities:{formatDate:() => 'test-date'},
+    Sheets:{Spreadsheets:{batchUpdate:(body,id) => calls.push({body,id})}},
+    winterStudentAuth_:() => 'staff',
+    readWinterStudentChanges_:() => plan
+  });
+  const nonce = '00000000-0000-0000-0000-000000000000';
+  assert.match(context.winterStudentApply(nonce), /変更反映完了/);
+  const [call] = calls;
+  assert.equal(call.id, 'workbook');
+  const requests = call.body.requests;
+  assert.equal(requests.length, 3);
+  assert.equal(requests[0].duplicateSheet.sourceSheetId, 2026112901);
+  assert.equal(requests[1].updateSheetProperties.properties.hidden, true);
+  assert.equal(requests[2].updateCells.fields, 'userEnteredValue');
+  assert.equal(requests[2].updateCells.start.columnIndex, 3);
+  assert.equal(requests[2].updateCells.rows[0].values[0].userEnteredValue.stringValue, '英語');
+  assert.equal(calls[1], 'consumed');
+
+  calls.length = 0;
+  plan.signature = 'changed';
+  assert.throws(() => context.winterStudentApply(nonce), /プレビューし直してください/);
+  assert.deepEqual(calls, ['released']);
+});
