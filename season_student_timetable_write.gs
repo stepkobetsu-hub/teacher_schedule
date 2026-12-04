@@ -1,7 +1,7 @@
 // Build changes for verified student cells. Slots represent writable pairs in the existing layout.
-function placeSeasonStudentChanges_(changes, slots, replace) {
+function placeSeasonStudentChanges_(changes, slots, replace, layouts = []) {
   const slotKey = slot => [slot.school, slot.date, slot.time].join('|');
-  const cellKey = slot => [slot.school, slot.row, slot.column].join('|');
+  const cellKey = slot => [slot.school, slot.insertKey || '', slot.row, slot.column].join('|');
   const edits = new Map();
   const blocked = [];
   const openings = new Map();
@@ -17,7 +17,7 @@ function placeSeasonStudentChanges_(changes, slots, replace) {
   for (const change of changes) {
     const before = change.before;
     if (!before) continue;
-    if (!before.writable) {
+    if (!(before.editable ?? before.writable)) {
       blocked.push({ change, reason:'生徒・科目欄の結合、数式または担当枠を確認してください。' });
       continue;
     }
@@ -27,15 +27,35 @@ function placeSeasonStudentChanges_(changes, slots, replace) {
       continue;
     }
     edits.set(cellKey(before), { slot:before, label:'', subject:'' });
-    enqueue(before);
+    if (before.writable) enqueue(before);
   }
   for (const available of openings.values()) {
     available.sort((a,b) => Number(Boolean(a.teacher)) - Number(Boolean(b.teacher)) || a.row - b.row);
   }
+  const expansions = new Map();
+  const layoutByDay = new Map(layouts.map(layout => [layout.school + '|' + layout.date, layout]));
   for (const change of changes) {
     if (!change.after || change.type === 'subject') continue;
-    if (change.before && !change.before.writable) continue;
-    const slot = openings.get(slotKey(change.after))?.shift();
+    if (change.before && !(change.before.editable ?? change.before.writable)) continue;
+    let slot = openings.get(slotKey(change.after))?.shift();
+    if (!slot) {
+      const key = change.after.school + '|' + change.after.date;
+      const layout = layoutByDay.get(key);
+      const slotIndex = layout?.times.indexOf(change.after.time) ?? -1;
+      if (slotIndex >= 0) {
+        let expansion = expansions.get(key);
+        if (!expansion) {
+          expansion = { ...layout, key, counts:{}, rowCount:0 };
+          expansions.set(key, expansion);
+        }
+        const offset = expansion.counts[change.after.time] || 0;
+        expansion.counts[change.after.time] = offset + 1;
+        expansion.rowCount = Math.max(expansion.rowCount, Math.ceil((offset + 1) / 2) * 2);
+        slot = {school:layout.school, date:layout.date, time:change.after.time,
+          sheetId:layout.sheetId, row:offset, column:3 + 4 * layout.slotIndexes[slotIndex],
+          label:'', subject:'', teacher:'', writable:true, insertKey:key};
+      }
+    }
     if (!slot) {
       blocked.push({ change, reason:'書き込み可能な空き枠がありません。' });
       continue;
@@ -46,6 +66,7 @@ function placeSeasonStudentChanges_(changes, slots, replace) {
     });
   }
   return {
+    expansions:[...expansions.values()],
     edits:[...edits.values()].filter(({slot,label,subject}) => slot.label !== label || slot.subject !== subject),
     blocked,
     changes:changes.map(change => ({
@@ -53,6 +74,72 @@ function placeSeasonStudentChanges_(changes, slots, replace) {
       teacherReview:!replace && Boolean(change.before?.teacher || destinations.get(change)?.teacher)
     }))
   };
+}
+
+// Explicit policy: middle-school students without an individual schedule attend the common schedule.
+// Programming-only and students without a common grade are retained from the existing schedule.
+function winterStudentParticipation_(student, individual, rules) {
+  if (student.programmingOnly) return 'existing';
+  if (rules[student.code] === 'excluded') return 'excluded';
+  if (individual.has(student.code)) return 'individual';
+  if (rules[student.code] === 'existing') return 'existing';
+  return /^中[123]$/.test(String(student.grade).normalize('NFKC').trim()) ? 'common' : 'existing';
+}
+
+// Original row coordinates remain stable throughout planning; every insert is two rows or a multiple.
+function winterExpandedRow_(sheetId, row, expansions) {
+  return row + expansions.filter(x => x.sheetId === sheetId && x.at <= row).reduce((n,x) => n+x.rowCount,0);
+}
+
+function winterExpandedFormula_(formula, sheetId, expansions) {
+  // The daily totals use both ordinary A1 ranges and literal A1 ranges inside INDIRECT.
+  // Sheets updates ordinary references, but not string literals. Rewrite both from originals.
+  return formula.replace(/(\$?[A-Z]{1,2}\$?)(\d+):(\$?[A-Z]{1,2}\$?)(\d+)/g,
+    (_,a,first,b,last) => a+winterExpandedRow_(sheetId,Number(first),expansions)+':'+b+winterExpandedRow_(sheetId,Number(last),expansions));
+}
+
+function winterOpenSlotIndexes_(school, date) {
+  if (date === '2026-12-20' && school === '神領' || date === '2027-01-04' && school === '大手町') return [];
+  if (date === '2026-12-21' || school === '大手町' && date === '2027-01-05') return [3,4,5];
+  if (date >= '2026-12-20' && date <= '2026-12-28' || date === '2027-01-04' || date === '2027-01-05') return [0,1,2,3,4,5];
+  return [];
+}
+
+// Find an insertion boundary inside each existing date block without splitting any merged cell.
+function winterExpansionLayouts_(school, sheetId, values, formulas, ranges, groups, slots, times) {
+  const layouts = [];
+  const days = [];
+  for (let i=1;i<values.length;i++) {
+    const next = winterDate_(values[i][0]);
+    if (next) days.push({date:next.replaceAll('/','-'), start:i+1});
+  }
+  for (let i=0;i<days.length;i++) {
+    const {date,start} = days[i];
+    const end = (days[i+1]?.start || values.length+1)-1;
+    const indexes = winterOpenSlotIndexes_(school,date);
+    if (!indexes.length || end <= start) continue;
+    const summary = values.findIndex((row,j) => j>=start && j<end && (/^本日の授業数/.test(row[0]) || formulas[j][0]))+1;
+    let at = summary || end;
+    while (at>start && ranges.some(r => r.row<at && r.row+r.rows>at)) at--;
+    if (at<=start) {
+      at = summary || end;
+      while (at<=end && ranges.some(r => r.row<at && r.row+r.rows>at)) at++;
+    }
+    if (at<=start || at>end) continue;
+    const templates = [];
+    for (let k=0;k<times.length;k++) {
+      const candidates = groups.filter(g => g.school===school && g.slot===k &&
+        slots.some(s => s.row===g.row && s.time===times[k] && s.label && s.subject && s.editable));
+      const sameDay = candidates.filter(g => g.date.replaceAll('/','-')===date);
+      const same = sameDay.find(g=>g.row>start+1 && g.row+1<at) || sameDay[0];
+      const donor = same || candidates[0];
+      if (indexes.includes(k) && donor) templates.push({slot:k,row:donor.row,pair:true});
+    }
+    const available = indexes.filter(k => templates.some(t => t.slot===k && t.pair));
+    if (!available.length) continue;
+    layouts.push({school,sheetId,date,at,slotIndexes:available,times:available.map(k=>times[k]),templates});
+  }
+  return layouts;
 }
 
 // 同じスクリプトロックで講師の一括転記と生徒の反映を直列化する。
@@ -66,13 +153,14 @@ function readWinterStudentChanges_(mode, selection) {
     throw new Error('生徒時間割の参加区分設定が不正です。');
   }
   const groups = winterRead_(ss).groups;
-  const slots = [], current = [], proposed = [], warnings = [], teachers = [], outputSignature = [];
+  const slots = [], current = [], proposed = [], warnings = [], teachers = [], outputSignature = [], layouts = [], formulaCells = [];
   for (const school of schools) {
     const sheet = ss.getSheetByName(WINTER_SHEETS[school]);
     const data = sheet.getRange(1, 1, sheet.getLastRow(), 26);
     const values = data.getDisplayValues(), formulas = data.getFormulas();
-    const merged = new Set();
+    const merged = new Set(), mergeRanges = [];
     for (const range of data.getMergedRanges()) {
+      mergeRanges.push({row:range.getRow(),rows:range.getNumRows(),column:range.getColumn(),columns:range.getNumColumns()});
       for (let row = range.getRow(); row < range.getRow() + range.getNumRows(); row++) {
         for (let col = range.getColumn(); col < range.getColumn() + range.getNumColumns(); col++) merged.add(row + '|' + col);
       }
@@ -87,9 +175,8 @@ function readWinterStudentChanges_(mode, selection) {
     }
     const eligible = roster.filter(student => student.school === school);
     const individual = new Set(sources.filter(source => source.code).map(source => source.code));
-    const managed = new Set(eligible.filter(student =>
-      rules[student.code] !== 'excluded' && (individual.has(student.code) || rules[student.code] === 'common')
-    ).map(student => student.code));
+    const participation = new Map(eligible.map(student=>[student.code,winterStudentParticipation_(student,individual,rules)]));
+    const managed = new Set(eligible.filter(student => ['individual','common'].includes(participation.get(student.code))).map(student => student.code));
     const byName = new Map();
     for (const student of eligible) {
       const key = norm(student.name) + '|' + norm(student.grade);
@@ -98,13 +185,6 @@ function readWinterStudentChanges_(mode, selection) {
     }
     const activeRoster = eligible.filter(student => managed.has(student.code));
     const retained = new Set();
-    if (mode === 'create') {
-      for (const student of eligible) {
-        if (!managed.has(student.code) && !rules[student.code]) {
-          warnings.push(school + ' ' + student.code + ' 講習参加区分を確認してください。');
-        }
-      }
-    }
     const gradeByCode = new Map(eligible.map(student => [student.code, student.grade]));
     const closedDates = [school === '神領' ? '2026-12-20' : '2027-01-04'];
     const plan = planSeasonStudentTimetable(activeRoster, sources, {
@@ -134,10 +214,10 @@ function readWinterStudentChanges_(mode, selection) {
         const group = byRow.get((index + 1) + '|' + slotIndex);
         const label = row[column - 1] || '', subject = row[column] || '';
         const formula = formulas[index][column - 1] || formulas[index][column];
-        const writable = lessonRows[index] && Boolean(group) && !formula &&
-          !merged.has((index + 1) + '|' + column) && !merged.has((index + 1) + '|' + (column + 1));
+        const editable = !formula && !merged.has((index + 1) + '|' + column) && !merged.has((index + 1) + '|' + (column + 1));
+        const writable = lessonRows[index] && Boolean(group) && editable && winterOpenSlotIndexes_(school,date).includes(slotIndex);
         const slot = { school, date, time, sheetId:sheet.getSheetId(), row:index + 1, column, label, subject,
-          writable, teacher:group?.existing || group?.formula || row[column + 1] || '' };
+          writable, editable, teacher:group?.existing || group?.formula || row[column + 1] || '' };
         slots.push(slot);
         const nameGrade = norm(label).match(/^(.+?)\(([中小高]\d)\)$/);
         if (!nameGrade || !subject) continue;
@@ -154,7 +234,7 @@ function readWinterStudentChanges_(mode, selection) {
           retained.add(student.code);
           continue;
         }
-        if (mode === 'create' && rules[student.code] === 'existing' && !managed.has(student.code)) {
+        if (participation.get(student.code) === 'existing') {
           retained.add(student.code);
           continue;
         }
@@ -165,14 +245,16 @@ function readWinterStudentChanges_(mode, selection) {
     }
     if (mode === 'create') {
       for (const student of eligible) {
-        if (rules[student.code] === 'existing' && !managed.has(student.code) && !retained.has(student.code)) {
+        if (participation.get(student.code) === 'existing' && !retained.has(student.code)) {
           warnings.push(school + ' ' + student.code + ' 引き継ぐ通常・特別授業が全体時間割にありません。');
         }
       }
     }
+    layouts.push(...winterExpansionLayouts_(school,sheet.getSheetId(),values,formulas,mergeRanges,groups,slots.filter(s=>s.school===school),WINTER_SLOTS));
+    for (let r=0;r<formulas.length;r++) for (let c=0;c<formulas[r].length;c++) if (formulas[r][c]) formulaCells.push({sheetId:sheet.getSheetId(),row:r+1,column:c+1,formula:formulas[r][c]});
     outputSignature.push([school, values, formulas, [...merged]]);
   }
-  const placed = placeSeasonStudentChanges_(compareSeasonStudentTimetable(current, proposed), slots, mode === 'create');
+  const placed = placeSeasonStudentChanges_(compareSeasonStudentTimetable(current, proposed), slots, mode === 'create', layouts);
   const teacherClears = mode === 'create' ? teachers : [];
   const summary = {
     students:new Set(proposed.map(lesson => lesson.code)).size, lessons:proposed.length,
@@ -182,8 +264,8 @@ function readWinterStudentChanges_(mode, selection) {
     subjects:placed.changes.filter(change => change.type === 'subject').length,
     existing:current.length, teacherClears:teacherClears.length
   };
-  const signature = winterDirectHash_(JSON.stringify([outputSignature, proposed, warnings, placed.edits, teacherClears]));
-  return { ss, schools, ...placed, warnings, teacherClears, summary, signature };
+  const signature = winterDirectHash_(JSON.stringify([outputSignature, proposed, warnings, placed.edits, placed.expansions, teacherClears]));
+  return { ss, schools, ...placed, warnings, teacherClears, summary, signature, formulaCells };
 }
 
 function winterStudentAuth_(token) {
@@ -237,7 +319,7 @@ function winterStudentPreview_(params) {
     'main{max-width:1050px;margin:auto}table{border-collapse:collapse;width:100%}td,th{padding:8px;border-bottom:1px solid #cbd5e1;text-align:left}' +
     'strong{color:#9a3412}button{font:inherit;background:#1d4ed8;color:white;border:0;border-radius:6px;padding:12px 18px}#status{font-weight:700;white-space:pre-wrap}</style>' +
     '<main><h1>' + subtitle + '</h1><p>' + esc(plan.schools.join('・')) + '　' + plan.summary.students + '名／' + plan.summary.lessons + 'コマ</p>' +
-    '<p>' + text + '</p><p role="status" id="status">' + status + '</p>' +
+    '<p>' + text + '</p><p>追加する時間割行：' + plan.expansions.reduce((n,x)=>n+x.rowCount,0) + '行（担当欄は2行結合）</p><p role="status" id="status">' + status + '</p>' +
     (warnings.length ? '<ul><li>' + warnings.map(esc).join('</li><li>') + '</li></ul>' : '') +
     (rows ? '<table><thead><tr><th>変更</th><th>変更前</th><th>変更後</th><th>講師担当</th></tr></thead><tbody>' + rows + '</tbody></table>' : '') +
     (canApply ? '<p><button type="button">' + (mode === 'create' ? 'バックアップして新規作成する' : '変更を反映する') + '</button></p>' : '') +
@@ -269,18 +351,47 @@ function winterStudentApply(nonce) {
         newSheetId:backupId, newSheetName:'生徒時間割バックアップ_' + school + '_' + stamp + '_' + nonce.slice(0,8)
       }}, {updateSheetProperties:{properties:{sheetId:backupId,hidden:true},fields:'hidden'}});
     }
-    const update = (sheetId,row,column,value) => ({
+    const update = (sheetId,row,column,value,isFormula=false) => ({
       updateCells:{
         start:{sheetId,rowIndex:row - 1,columnIndex:column - 1},
-        rows:[{values:[value ? {userEnteredValue:{stringValue:value}} : {}]}], fields:'userEnteredValue'
+        rows:[{values:[value ? {userEnteredValue:isFormula?{formulaValue:value}:{stringValue:value}} : {}]}], fields:'userEnteredValue'
       }
     });
-    for (const {slot,label,subject} of plan.edits) {
-      if (slot.label !== label) requests.push(update(slot.sheetId,slot.row,slot.column,label));
-      if (slot.subject !== subject) requests.push(update(slot.sheetId,slot.row,slot.column + 1,subject));
+    const expansions = plan.expansions || [];
+    const insertedStart = x => winterExpandedRow_(x.sheetId,x.at,expansions)-x.rowCount;
+    for (const x of [...expansions].sort((a,b)=>a.sheetId-b.sheetId || b.at-a.at)) {
+      requests.push({insertDimension:{range:{sheetId:x.sheetId,dimension:'ROWS',startIndex:x.at-1,endIndex:x.at-1+x.rowCount},inheritFromBefore:true}});
     }
-    for (const teacher of plan.teacherClears) requests.push(update(teacher.sheetId,teacher.row,teacher.column,''));
-    // Sheets batchUpdate applies backup and cell edits atomically. Only entered values change.
+    const grid = (sheetId,row,rows,col,cols) => ({sheetId,startRowIndex:row-1,endRowIndex:row-1+rows,startColumnIndex:col-1,endColumnIndex:col-1+cols});
+    for (const x of expansions) {
+      const first = insertedStart(x);
+      for (const template of x.templates) {
+        const col = 3 + template.slot*4;
+        const donor = winterExpandedRow_(x.sheetId,template.row,expansions);
+        for (let offset=0;offset<x.rowCount;offset+=2) {
+          requests.push({copyPaste:{source:grid(x.sheetId,donor,2,col,4),destination:grid(x.sheetId,first+offset,2,col,4),pasteType:'PASTE_FORMAT',pasteOrientation:'NORMAL'}});
+        }
+      }
+      requests.push({unmergeCells:{range:grid(x.sheetId,first,x.rowCount,3,24)}});
+      for (const k of x.slotIndexes) for (let offset=0;offset<x.rowCount;offset+=2) {
+        requests.push({mergeCells:{range:grid(x.sheetId,first+offset,2,5+k*4,1),mergeType:'MERGE_ALL'}});
+      }
+      for (const k of [0,1,2,3,4,5].filter(k=>!x.slotIndexes.includes(k))) {
+        requests.push({repeatCell:{range:grid(x.sheetId,first,x.rowCount,3+k*4,4),cell:{userEnteredFormat:{backgroundColor:{red:0.72,green:0.85,blue:0.98}}},fields:'userEnteredFormat.backgroundColor'}});
+      }
+    }
+    for (const {slot,label,subject} of plan.edits) {
+      const row = slot.insertKey ? insertedStart(expansions.find(x=>x.key===slot.insertKey))+slot.row : winterExpandedRow_(slot.sheetId,slot.row,expansions);
+      if (slot.label !== label) requests.push(update(slot.sheetId,row,slot.column,label));
+      if (slot.subject !== subject) requests.push(update(slot.sheetId,row,slot.column + 1,subject));
+    }
+    for (const teacher of plan.teacherClears) requests.push(update(teacher.sheetId,winterExpandedRow_(teacher.sheetId,teacher.row,expansions),teacher.column,''));
+    for (const cell of plan.formulaCells || []) {
+      if (cell.column>2 || !expansions.some(x=>x.sheetId===cell.sheetId)) continue;
+      const formula = winterExpandedFormula_(cell.formula,cell.sheetId,expansions);
+      if (formula!==cell.formula) requests.push(update(cell.sheetId,winterExpandedRow_(cell.sheetId,cell.row,expansions),cell.column,formula,true));
+    }
+    // Backup, row expansion, formulas and cell edits are one atomic Sheets API request.
     Sheets.Spreadsheets.batchUpdate({requests}, plan.ss.getId());
     cache.remove(key);
     const {students,lessons,added,removed,moved,subjects} = plan.summary;
