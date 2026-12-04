@@ -71,3 +71,15 @@ STEPスタッフ共通認証APIの `verifySystemPortal` でトークンと最新
 - 更新はG3で識別できた個別時間割と、参加区分を確認済みの学年共通時間割が対象になる。新規作成は対象校の未確定区分を表示する。両モードとも確認画面に差分と講師担当の再確認箇所を表示する。
 - 反映時は対象シートの非表示バックアップとセル値の更新を1回の Sheets API リクエストで行う。既存の結合、集計式、条件付き書式を使用する。期間外の既存授業、休校日、用途未確定のセルは保持する。講師担当は差分更新時に保持する。
 - 既存 GAS のデプロイURLを維持して更新し、テスト用コピーで確認してから管理画面を公開する。現在の変更は検証ブランチにあり、本番URLは以前の処理を使っている。
+
+### Apps Script API での同期
+
+貼り付けに代えて、編集・公開を許可された Google アカウントの OAuth 接続から
+`scripts/deploy-winter-apps-script.mjs` を実行できる。アクセストークンは実行環境の
+`STEP_APPS_SCRIPT_ACCESS_TOKEN` に一時設定する。必要なスコープは
+`https://www.googleapis.com/auth/script.projects` と
+`https://www.googleapis.com/auth/script.deployments`。認証情報をチャットやリポジトリに保存しない。
+
+1. `node scripts/deploy-winter-apps-script.mjs check` で対象プロジェクトと既存デプロイを確認する。
+2. `node scripts/deploy-winter-apps-script.mjs stage` で生徒時間割のソースと Sheets サービスを同期する。既存のソースを読み取って必要な箇所だけに変更を加える。この操作で公開バージョンは切り替わらない。
+3. テスト用ブックでの試験と Google 側の認可を行い、検証済みの Apps Script バージョンを指定して `node scripts/deploy-winter-apps-script.mjs publish <version>` を実行する。既存のデプロイ ID と公開 URL を引き継ぐ。
