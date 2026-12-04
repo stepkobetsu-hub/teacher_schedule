@@ -1,5 +1,5 @@
 // Apps Script エディタから実行する読み取り専用の比較。既存の転記処理と同じプロジェクトで使用。
-function auditWinter2026StudentTimetable() {
+function readWinterStudentInputs_() {
   const props = PropertiesService.getScriptProperties();
   const masterId = props.getProperty('SEASON_STUDENT_MASTER_ID');
   if (!masterId) throw new Error('SEASON_STUDENT_MASTER_ID に生徒マスターの ID を設定してください。');
@@ -26,6 +26,11 @@ function auditWinter2026StudentTimetable() {
   });
   if (Object.keys(common).length !== commonNames.size) throw new Error('学年共通時間割は6シート必要です。');
   const sources = discoverSeasonStudentSources(sheets, common);
+  return { ss, roster, sources, norm };
+}
+
+function auditWinter2026StudentTimetable() {
+  const { ss, roster, sources, norm } = readWinterStudentInputs_();
   const { groups } = winterRead_(ss);
   const assigned = new Map();
   for (const group of groups) {
