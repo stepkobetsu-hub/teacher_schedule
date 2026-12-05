@@ -86,6 +86,34 @@ test('prefers an empty teacher group and keeps unrelated student cells untouched
   assert.equal(result.changes[0].teacherReview, false);
 });
 
+test('middle-school participation uses individual, then common, except programming-only', () => {
+  const p = context.winterStudentParticipation_;
+  const child = {code:'9001',grade:'中１'};
+  assert.equal(p(child,new Set(),{}),'common');
+  assert.equal(p(child,new Set(['9001']),{}),'individual');
+  assert.equal(p({...child,programmingOnly:true},new Set(['9001']),{}),'existing');
+  assert.equal(p({...child,grade:'小６'},new Set(),{}),'existing');
+});
+
+test('shortage expands two-row groups and shares new rows between time slots', () => {
+  const after = {...newSlot,name:'テスト',grade:'中１',subject:'数学'};
+  const layout = {school:after.school,date:after.date,sheetId:1,at:20,times:['13:00','14:20'],slotIndexes:[0,1],templates:[]};
+  const changes = [0,1,2,3].map(i=>({type:'add',after:{...after,name:'生徒'+i,time:i===3?'14:20':'13:00'}}));
+  const result = place(changes,[],false,[layout]);
+  assert.equal(result.blocked.length,0);
+  assert.equal(result.expansions.length,1);
+  assert.equal(result.expansions[0].rowCount,4);
+  assert.deepEqual(Array.from(result.edits,x=>[x.slot.row,x.slot.column]),[[0,3],[1,3],[2,3],[0,7]]);
+});
+
+test('adjusts direct and INDIRECT daily ranges while preserving the same formula', () => {
+  const expansions = [{sheetId:1,at:20,rowCount:4},{sheetId:1,at:40,rowCount:2}];
+  assert.equal(context.winterExpandedFormula_('=COUNTIF(INDIRECT("D10:D25"),"英語")+COUNTIF(E30:E50,"?*")',1,expansions),
+    '=COUNTIF(INDIRECT("D10:D29"),"英語")+COUNTIF(E34:E56,"?*")');
+  assert.equal(context.winterExpandedRow_(1,20,expansions),24);
+  assert.equal(context.winterExpandedRow_(2,20,expansions),20);
+});
+
 test('backs up the destination and writes only student cell values in one batch', () => {
   const calls = [];
   const record = {mode:'update', school:'神領', staff:'staff', token:'test token', signature:'fresh'};
