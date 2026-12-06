@@ -230,10 +230,10 @@ test('lists master exclusions in preview while keeping confirmation available', 
   assert.match(create,/id="apply" type="button" disabled/);
 
   for (const [page, isCreate] of [[html,false],[create,true]]) {
-    const button = {disabled:isCreate};
+    const button = {disabled:isCreate,textContent:isCreate?'バックアップして新規作成する':'変更を反映する'};
     const status = {style:{}};
     const checkbox = {checked:false};
-    const elements = {apply:button,status,'confirm-rebuild':isCreate?checkbox:null};
+    const elements = {apply:button,status:{},'apply-status':status,'confirm-rebuild':isCreate?checkbox:null};
     let submitted = 0;
     const runner = {
       withSuccessHandler(){ return this; },
@@ -251,6 +251,8 @@ test('lists master exclusions in preview while keeping confirmation available', 
     }
     button.onclick();
     assert.equal(submitted,1);
-    assert.equal(status.textContent,'処理中…');
+    assert.equal(status.textContent,'時間割を反映しています。');
+    assert.equal(button.textContent,'反映中…');
+    assert.equal(button.disabled,true);
   }
 });
