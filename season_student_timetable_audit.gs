@@ -112,3 +112,70 @@ function auditWinter2026StudentTimetable() {
   console.log(JSON.stringify(results));
   return results;
 }
+
+// 公式の生徒マスターを読めるアカウントで、編集トリガーを一度だけ設定する。
+function installWinterStudentNameAutofill() {
+  const ss = SpreadsheetApp.openById(WINTER_DIRECT_ID);
+  const names = winterStudentNames_();
+  for (const sheet of ss.getSheets()) {
+    if (!winterStudentNameTemplate_(sheet)) continue;
+    const code = winterStudentNameCode_(sheet.getRange('G3').getDisplayValue());
+    if (names.has(code)) winterWriteStudentName_(sheet, names.get(code));
+  }
+  const handler = 'winterStudentNameEdited';
+  if (!ScriptApp.getProjectTriggers().some(trigger =>
+    trigger.getHandlerFunction() === handler && trigger.getTriggerSourceId() === ss.getId())) {
+    ScriptApp.newTrigger(handler).forSpreadsheet(ss).onEdit().create();
+  }
+}
+
+function winterStudentNameEdited(e) {
+  if (e?.source?.getId() !== WINTER_DIRECT_ID || !e.range) return;
+  const range = e.range;
+  if (range.getRow() > 3 || range.getLastRow() < 3 ||
+      range.getColumn() > 8 || range.getLastColumn() < 7) return;
+  const sheet = range.getSheet();
+  if (!winterStudentNameTemplate_(sheet)) return;
+  const code = winterStudentNameCode_(sheet.getRange('G3').getDisplayValue());
+  const name = code ? winterStudentNames_().get(code) || '' : '';
+  winterWriteStudentName_(sheet, name);
+  if (code && !name) e.source.toast('G3の生徒番号が生徒マスターにありません。', '生徒氏名');
+}
+
+function winterStudentNameTemplate_(sheet) {
+  if (sheet.getMaxColumns() < 8 || sheet.getMaxRows() < 4) return false;
+  const labels = sheet.getRange('A3:H3').getDisplayValues()[0];
+  return labels[0].trim() === '校名' && labels[2].trim() === '学年' && labels[5].trim() === 'コード';
+}
+
+function winterStudentNameCode_(value) {
+  return String(value ?? '').normalize('NFKC').trim();
+}
+
+function winterStudentNames_() {
+  const masterId = PropertiesService.getScriptProperties().getProperty('SEASON_STUDENT_MASTER_ID');
+  if (!masterId) throw new Error('SEASON_STUDENT_MASTER_ID に生徒マスターの ID を設定してください。');
+  const sheet = SpreadsheetApp.openById(masterId).getSheetByName('☆マスタ');
+  if (!sheet || sheet.getRange('E1').getDisplayValue().trim() !== '生徒氏名') {
+    throw new Error('生徒マスタ「☆マスタ」の氏名列を確認してください。');
+  }
+  const length = sheet.getLastRow()-1;
+  const codes = sheet.getRange(2,1,length,1).getDisplayValues();
+  const names = sheet.getRange(2,5,length,1).getDisplayValues();
+  const byCode = new Map();
+  for (const [index, row] of codes.entries()) {
+    const code = winterStudentNameCode_(row[0]);
+    const name = names[index][0].trim();
+    if (!/^\d+$/.test(code) || !name) continue;
+    if (byCode.has(code) && byCode.get(code)!==name) throw new Error('生徒マスタに異なる氏名の同じ生徒番号があります。');
+    byCode.set(code,name);
+  }
+  return byCode;
+}
+
+function winterWriteStudentName_(sheet, name) {
+  const cell = sheet.getRange('F4');
+  if (cell.getDisplayValue() === name) return;
+  if (name) cell.setValue(name.startsWith('=') ? "'" + name : name);
+  else cell.clearContent();
+}

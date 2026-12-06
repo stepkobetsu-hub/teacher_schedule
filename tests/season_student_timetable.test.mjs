@@ -273,3 +273,32 @@ test('includes an early-date move for individual schedules without generating co
   assert.equal(context.winterStudentOutputDate_('12/15（火）'),'2026/12/15');
   assert.deepEqual(Array.from(context.winterOpenSlotIndexes_(school,'2026-12-15')),[0,1,2,3,4,5]);
 });
+
+test('fills F4 from a normalized G3 code and keeps configured common timetable sources shared', () => {
+  vm.runInContext(readFileSync(new URL('../season_student_timetable_audit.gs', import.meta.url), 'utf8'), context);
+  const values = [[],[],['校名','','学年','','氏名','コード','９００１'],['大手町','','中３']];
+  const [common, individual] = discover([
+    {name:'大手中３',values},
+    {name:'個別',values}
+  ],{'大手中３':true});
+  assert.equal(common.code,'');
+  assert.equal(individual.code,'9001');
+
+  let code = '９００１';
+  let name = '';
+  const ranges = {
+    'A3:H3':{getDisplayValues:()=>[values[2]]},
+    G3:{getDisplayValue:()=>code},
+    F4:{getDisplayValue:()=>name, setValue:value=>{name=value;},clearContent:()=>{name='';}}
+  };
+  const sheet = {getMaxColumns:()=>8,getMaxRows:()=>20,getRange:address=>ranges[address]};
+  Object.assign(context,{WINTER_DIRECT_ID:'winter',winterStudentNames_:()=>new Map([['9001','テスト生徒']])});
+  const event = {source:{getId:()=> 'winter'},range:{
+    getRow:()=>3,getLastRow:()=>3,getColumn:()=>7,getLastColumn:()=>8,getSheet:()=>sheet
+  }};
+  context.winterStudentNameEdited(event);
+  assert.equal(name,'テスト生徒');
+  code = '';
+  context.winterStudentNameEdited(event);
+  assert.equal(name,'');
+});

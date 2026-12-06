@@ -84,3 +84,10 @@ STEPスタッフ共通認証APIの `verifySystemPortal` でトークンと最新
 1. `node scripts/deploy-winter-apps-script.mjs check` で対象プロジェクトと既存デプロイを確認する。
 2. `node scripts/deploy-winter-apps-script.mjs stage` で生徒時間割のソースと Sheets サービスを同期する。既存のソースを読み取って必要な箇所だけに変更を加える。この操作で公開バージョンは切り替わらない。
 3. テスト用ブックでの試験と Google 側の認可を行い、検証済みの Apps Script バージョンを指定して `node scripts/deploy-winter-apps-script.mjs publish <version>` を実行する。既存のデプロイ ID と公開 URL を引き継ぐ。
+
+### 個別・学年共通シートの氏名自動表示
+
+Apps Script エディタで `installWinterStudentNameAutofill` を一度実行し、Google が要求する権限を承認する。
+G3に入力した生徒番号を生徒マスタの「☆マスタ」A列で照合し、E列の氏名をF4へ表示する。
+G3を消すとF4も空欄になる。学年共通シートでも氏名を表示できる。
+12月15日〜19日の自動作成・変更反映は、個別シートに記入した授業が対象。
