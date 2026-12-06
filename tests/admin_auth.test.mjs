@@ -89,3 +89,38 @@ test('only the selected winter timetable button dims, and a second request is pr
   pageshow();
   assert.deepEqual([create.disabled,update.disabled],[false,false]);
 });
+
+test('winter teacher apply button fills the form width and shows its running state', () => {
+  const source = fs.readFileSync(new URL('../winter_2026_timetable_transfer.gs', import.meta.url), 'utf8');
+  const button = {disabled:false};
+  const result = {};
+  let sends = 0;
+  const runner = {
+    withSuccessHandler(){return this;},withFailureHandler(){return this;},
+    winterDirectApply(){sends++;}
+  };
+  const context = vm.createContext({
+    HtmlService:{createHtmlOutput:html=>({setTitle:()=>html})},
+    SpreadsheetApp:{openById:()=>({})},
+    Utilities:{getUuid:()=> 'nonce'},
+    CacheService:{getUserCache:()=>({put(){}})},
+    document:{getElementById:id=>id==='apply'?button:result},
+    google:{script:{run:runner}}
+  });
+  vm.runInContext(source,context);
+  Object.assign(context,{
+    winterInput_:()=>({}),winterRead_:()=>({groups:[],warnings:[]}),
+    winterDirectPlan_:()=>({changes:[{school:'神領',date:'2026/12/20',slot:0, name:'テスト'}],shortages:[]}),
+    winterDirectSignature_:()=> 'signature',winterDirectHash_:()=> 'hash'
+  });
+  const html = context.doPost({parameter:{payload:'test'}});
+  assert.match(html,/#apply\{[^}]*width:100%;min-height:60px/);
+  assert.match(html,/#apply:disabled\{opacity:\.55/);
+  vm.runInContext(html.match(/<script>([\s\S]*)<\/script>/)[1],context);
+  button.onclick();
+  assert.equal(button.disabled,true);
+  assert.equal(button.textContent,'反映中…');
+  assert.equal(result.textContent,'講師担当欄を反映しています。');
+  button.onclick();
+  assert.equal(sends,1);
+});
