@@ -79,6 +79,7 @@ function placeSeasonStudentChanges_(changes, slots, replace, layouts = []) {
 // Explicit policy: middle-school students without an individual schedule attend the common schedule.
 // Programming-only and students without a common grade are retained from the existing schedule.
 function winterStudentParticipation_(student, individual, rules) {
+  if (student.masterNonParticipant) return 'notParticipating';
   if (student.programmingOnly) return 'existing';
   if (rules[student.code] === 'excluded') return 'excluded';
   if (individual.has(student.code)) return 'individual';
@@ -165,7 +166,7 @@ function readWinterStudentChanges_(mode, selection) {
     throw new Error('生徒時間割の参加区分設定が不正です。');
   }
   const groups = winterRead_(ss).groups;
-  const slots = [], current = [], proposed = [], warnings = [], teachers = [], outputSignature = [], layouts = [], formulaCells = [];
+  const slots = [], current = [], proposed = [], warnings = [], notCreated = [], teachers = [], outputSignature = [], layouts = [], formulaCells = [];
   for (const school of schools) {
     const sheet = ss.getSheetByName(WINTER_SHEETS[school]);
     const data = sheet.getRange(1, 1, sheet.getLastRow(), 26);
@@ -186,8 +187,18 @@ function readWinterStudentChanges_(mode, selection) {
       });
     }
     const eligible = roster.filter(student => student.school === school);
+    for (const student of eligible) {
+      if (student.masterNonParticipant === undefined) {
+        warnings.push(school + ' ' + student.code + ' 生徒マスタのB列を確認できません。');
+      } else if (student.masterNonParticipant) {
+        notCreated.push(school + ' ' + student.code + ' ' + student.name + ' — 生徒マスタのB列が' +
+          student.masterNonParticipant + 'のため作成対象外');
+      }
+    }
     const individual = new Set(sources.filter(source => source.code).map(source => source.code));
-    const participation = new Map(eligible.map(student=>[student.code,winterStudentParticipation_(student,individual,rules)]));
+    const participation = new Map(eligible.map(student => [
+      student.code, student.masterNonParticipant === undefined ? 'unmatched' : winterStudentParticipation_(student,individual,rules)
+    ]));
     const managed = new Set(eligible.filter(student => ['individual','common'].includes(participation.get(student.code))).map(student => student.code));
     const byName = new Map();
     for (const student of eligible) {
@@ -238,6 +249,7 @@ function readWinterStudentChanges_(mode, selection) {
           if (mode === 'create') warnings.push(school + ' ' + date + ' ' + time + ' 在籍マスターとの照合が必要な既存授業');
           continue;
         }
+        if (['notParticipating','unmatched'].includes(participation.get(student.code))) continue;
         const candidate = plan.lessons.find(lesson => lesson.code === student.code &&
           lesson.date === date && lesson.time === time);
         if (rules[student.code] !== 'excluded' && /プロ|入試特訓|申込者未確認/.test(norm(subject)) &&
@@ -276,8 +288,8 @@ function readWinterStudentChanges_(mode, selection) {
     subjects:placed.changes.filter(change => change.type === 'subject').length,
     existing:current.length, teacherClears:teacherClears.length
   };
-  const signature = winterDirectHash_(JSON.stringify([outputSignature, proposed, warnings, placed.edits, placed.expansions, teacherClears]));
-  return { ss, schools, ...placed, warnings, teacherClears, summary, signature, formulaCells };
+  const signature = winterDirectHash_(JSON.stringify([outputSignature, proposed, warnings, notCreated, placed.edits, placed.expansions, teacherClears]));
+  return { ss, schools, ...placed, warnings, notCreated, teacherClears, summary, signature, formulaCells };
 }
 
 function winterStudentAuth_(token) {
@@ -315,6 +327,10 @@ function winterStudentPreview_(params) {
   const rows = plan.changes.map(change => '<tr><td>' + labels[change.type] + '</td><td>' +
     esc(lessonText(change.before)) + '</td><td>' + esc(lessonText(change.after)) +
     '</td><td>' + (change.teacherReview ? '<strong>担当の再確認</strong>' : '') + '</td></tr>').join('');
+  const notCreated = plan.notCreated.length
+    ? '<details open><summary>生徒マスタB列により作成対象外：' + plan.notCreated.length +
+      '名</summary><ul><li>' + plan.notCreated.map(esc).join('</li><li>') + '</li></ul></details>'
+    : '';
   const canApply = !warnings.length && Boolean(plan.edits.length || plan.teacherClears.length);
   const nonce = Utilities.getUuid();
   if (canApply) CacheService.getUserCache().put('student:' + nonce,
@@ -333,6 +349,7 @@ function winterStudentPreview_(params) {
     '<main><h1>' + subtitle + '</h1><p>' + esc(plan.schools.join('・')) + '　' + plan.summary.students + '名／' + plan.summary.lessons + 'コマ</p>' +
     '<p>' + text + '</p><p>追加する時間割行：' + plan.expansions.reduce((n,x)=>n+x.rowCount+(x.addSummary ? 1 : 0),0) + '行（担当欄は2行結合）</p><p role="status" id="status">' + status + '</p>' +
     (warnings.length ? '<ul><li>' + warnings.map(esc).join('</li><li>') + '</li></ul>' : '') +
+    notCreated +
     (rows ? '<table><thead><tr><th>変更</th><th>変更前</th><th>変更後</th><th>講師担当</th></tr></thead><tbody>' + rows + '</tbody></table>' : '') +
     (canApply ? '<p><button type="button">' + (mode === 'create' ? 'バックアップして新規作成する' : '変更を反映する') + '</button></p>' : '') +
     '<p><a href="' + WINTER_ADMIN_URL + '">管理者画面へ戻る</a></p></main>' + script + '</html>').setTitle(subtitle);

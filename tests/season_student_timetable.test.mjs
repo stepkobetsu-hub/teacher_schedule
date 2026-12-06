@@ -185,3 +185,41 @@ test('creates capacity for a compact day and for a requested day missing from th
   assert.deepEqual(Array.from(plan.expansions,x=>[x.date,x.rowCount]), [['2026-12-21',2],['2027-01-05',2]]);
   assert.equal(context.winterExpandedRow_(1,6,plan.expansions),9);
 });
+
+test('matches the student master by code and excludes zero or blank before selecting individual lessons', () => {
+  vm.runInContext(readFileSync(new URL('../season_student_timetable_audit.gs', import.meta.url), 'utf8'), context);
+  const normalize = value => String(value ?? '').normalize('NFKC').replace(/\s/g, '');
+  const flags = context.winterMasterParticipation_([
+    ['生徒番号','数'], [9001,0], [9002,''], ['９００３',' ０ '], [9004,1]
+  ], normalize);
+  const participation = context.winterStudentParticipation_;
+  assert.equal(flags.get('9001'),'0');
+  assert.equal(flags.get('9002'),'空欄');
+  assert.equal(flags.get('9003'),'0');
+  assert.equal(flags.get('9004'),'');
+  assert.equal(flags.has('9005'),false);
+  for (const code of ['9001','9002','9003','9004']) {
+    const student = {code,grade:'中１',masterNonParticipant:flags.get(code)};
+    assert.equal(participation(student,new Set([code]),{}),code==='9004'?'individual':'notParticipating');
+  }
+});
+
+test('lists master exclusions in preview while keeping confirmation available', () => {
+  Object.assign(context, {
+    WINTER_SHEETS:{神領:'神領時間割'}, WINTER_ADMIN_URL:'https://example.test/',
+    winterStudentAuth_:()=> 'staff',
+    readWinterStudentChanges_:()=> ({
+      schools:['神領'],summary:{students:1,lessons:1,added:1,removed:0,moved:0,subjects:0},
+      warnings:[],blocked:[],notCreated:['神領 9001 テスト <除外> — B列が空欄のため作成対象外'],
+      edits:[{}],teacherClears:[],changes:[],expansions:[],signature:'fresh'
+    }),
+    Utilities:{getUuid:()=> 'nonce'},
+    CacheService:{getUserCache:()=> ({put:()=> {}})},
+    HtmlService:{createHtmlOutput: html => ({setTitle:()=> html})}
+  });
+  const html = context.winterStudentPreview_({studentAction:'update',school:'神領',stepToken:'test'});
+  assert.match(html,/生徒マスタB列により作成対象外：1名/);
+  assert.match(html,/&lt;除外&gt;/);
+  assert.match(html,/変更を反映する<\/button>/);
+  assert.doesNotMatch(html,/以下の項目を解消すると反映できます/);
+});
