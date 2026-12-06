@@ -256,3 +256,20 @@ test('lists master exclusions in preview while keeping confirmation available', 
     assert.equal(button.disabled,true);
   }
 });
+
+test('includes an early-date move for individual schedules without generating common classes for that date', () => {
+  const school = '神領';
+  const student = {school,code:'9001',name:'テスト',grade:'中１',active:true};
+  const other = {...student,code:'9002',name:'学年共通'};
+  const values = [['','12月15日'],['17：10-18：25','数学'],['18：35-19：50','英語'],['20：00-21：15','国語']];
+  const options = vm.runInContext('WINTER_EXTRA_INDIVIDUAL_DATES',context);
+  const result = plan([student,other],[
+    {school,grade:'中１',values},
+    {school,grade:'中１',code:student.code,values}
+  ],{school,start:'2026-12-20',end:'2027-01-04',extraIndividualDates:options});
+  assert.deepEqual(Array.from(result.lessons,x=>[x.code,x.date,x.time]),[
+    ['9001','2026-12-15','17:10'],['9001','2026-12-15','18:35'],['9001','2026-12-15','20:00']
+  ]);
+  assert.equal(context.winterStudentOutputDate_('12/15（火）'),'2026/12/15');
+  assert.deepEqual(Array.from(context.winterOpenSlotIndexes_(school,'2026-12-15')),[0,1,2,3,4,5]);
+});

@@ -50,6 +50,7 @@ function readWinterStudentInputs_() {
 function auditWinter2026StudentTimetable() {
   const { ss, roster, sources, norm } = readWinterStudentInputs_();
   const { groups } = winterRead_(ss);
+  const individual = new Set(sources.filter(source=>source.code).map(source=>source.code));
   const assigned = new Map();
   for (const group of groups) {
     const key = row => [group.school, row, group.slot].join('|');
@@ -73,7 +74,7 @@ function auditWinter2026StudentTimetable() {
     let date = '';
     let unidentified = 0;
     for (const [index, row] of values.entries()) {
-      const day = winterDate_(row[0]);
+      const day = winterStudentOutputDate_(row[0]);
       if (day) date = day.replaceAll('/', '-');
       if (!date) continue;
       for (const [slot, time] of WINTER_SLOTS.entries()) {
@@ -83,7 +84,8 @@ function auditWinter2026StudentTimetable() {
         if (!label || !subject) continue;
         const student = byName.get(label[1] + '|' + label[2]);
         if (!student) { unidentified++; continue; }
-        if (student.masterNonParticipant !== '') continue;
+        if (student.masterNonParticipant !== '' ||
+            WINTER_EXTRA_INDIVIDUAL_DATES.includes(date) && !individual.has(student.code)) continue;
         existing.push({
           code:student.code, name:student.name, school, date, time, subject,
           teacher:assigned.get([school, index + 1, slot].join('|')) || row[column + 2]
@@ -92,7 +94,7 @@ function auditWinter2026StudentTimetable() {
     }
 
     const result = planSeasonStudentTimetable(roster.filter(student => student.masterNonParticipant === ''), sources, {
-      school, start:'2026-12-20', end:'2027-01-04', extraIndividualDates:['2027-01-05'],
+      school, start:'2026-12-20', end:'2027-01-04', extraIndividualDates:WINTER_EXTRA_INDIVIDUAL_DATES,
       closedDates:[school === '神領' ? '2026-12-20' : '2027-01-04']
     });
     const changes = compareSeasonStudentTimetable(existing, result.lessons);
