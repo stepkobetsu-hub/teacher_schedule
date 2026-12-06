@@ -341,24 +341,26 @@ function winterStudentPreview_(params) {
   const instructions = create
     ? '選択校舎の生徒時間割を作成します。既存の講師担当欄を空欄にする予定は' + plan.summary.teacherClears + '件です。'
     : '下の一覧にある生徒時間割の差分を反映します。既存の講師担当は保持します。';
-  const script = canApply ? '<script>const b=document.getElementById("apply"),s=document.getElementById("status"),' +
+  const script = canApply ? '<script>const b=document.getElementById("apply"),s=document.getElementById("apply-status"),' +
     'ack=document.getElementById("confirm-rebuild");' +
     'if(ack)ack.onchange=()=>{b.disabled=!ack.checked;};' +
+    'const idleLabel=b.textContent;' +
     'b.onclick=()=>{if(b.disabled||(ack&&!ack.checked))return;b.disabled=true;if(ack)ack.disabled=true;' +
-    's.style.color="";s.textContent="処理中…";' +
+    'b.textContent="反映中…";document.getElementById("status").hidden=true;' +
+    's.style.color="";s.textContent="時間割を反映しています。";' +
     'google.script.run.withSuccessHandler(r=>{s.style.color="#14532d";s.textContent=r;b.hidden=true;})' +
     '.withFailureHandler(e=>{s.style.color="#991b1b";s.textContent="反映できませんでした。"+e.message;' +
-    'if(ack)ack.disabled=false;b.disabled=false;})' +
+    'if(ack)ack.disabled=false;b.disabled=false;b.textContent=idleLabel;})' +
     '.winterStudentApply(' + JSON.stringify(nonce) + ');};</script>' : '';
   const apply = canApply
     ? (create ? '<p><label><input type="checkbox" id="confirm-rebuild"> 作成内容と講師担当欄の初期化を確認しました</label></p>' : '') +
       '<p><button id="apply" type="button"' + (create ? ' disabled' : '') + '>' +
-      (create ? 'バックアップして新規作成する' : '変更を反映する') + '</button></p>'
+      (create ? 'バックアップして新規作成する' : '変更を反映する') + '</button></p><p id="apply-status" role="status" aria-live="polite"></p>'
     : '';
   return HtmlService.createHtmlOutput('<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<base target="_top"><title>' + subtitle + '</title><style>body{font:16px system-ui;color:#172554;margin:24px}' +
     'main{max-width:1050px;margin:auto}table{border-collapse:collapse;width:100%}td,th{padding:8px;border-bottom:1px solid #cbd5e1;text-align:left}' +
-    'strong{color:#9a3412}button{font:inherit;background:#1d4ed8;color:white;border:0;border-radius:6px;padding:12px 18px}#status{font-weight:700;white-space:pre-wrap}</style>' +
+    'strong{color:#9a3412}#apply{width:100%;min-height:60px;font:700 1.2rem system-ui;background:#1d4ed8;color:white;border:0;border-radius:8px;padding:14px 20px;cursor:pointer}#apply:disabled{opacity:.55;cursor:default}#status,#apply-status{font-weight:700;white-space:pre-wrap}</style>' +
     '<main><h1>' + subtitle + '</h1><p>' + esc(plan.schools.join('・')) + '　' + plan.summary.students + '名／' + plan.summary.lessons + 'コマ</p>' +
     '<p>' + esc(instructions) + '</p><p>' + text + '</p><p>追加する時間割行：' + plan.expansions.reduce((n,x)=>n+x.rowCount+(x.addSummary ? 1 : 0),0) + '行（担当欄は2行結合）</p><p role="status" id="status">' + status + '</p>' +
     (warnings.length ? '<ul><li>' + warnings.map(esc).join('</li><li>') + '</li></ul>' : '') +
