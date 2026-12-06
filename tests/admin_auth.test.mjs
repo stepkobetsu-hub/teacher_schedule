@@ -52,15 +52,17 @@ test('only the selected winter timetable button dims, and a second request is pr
   const makeButton = () => ({disabled:false,addEventListener(name,handler){ this[name]=handler; }});
   const create = makeButton();
   const update = makeButton();
+  const teacherButton = makeButton();
   const status = {classList:{remove(){},add(){}},hidden:true};
   const elements = {
-    studentTimetableCreate:create, studentTimetableUpdate:update,
+    studentTimetableCreate:create, studentTimetableUpdate:update, studentTimetableTeacher:teacherButton,
+    includeConditionalTop:{},overwriteTeachersTop:{},
     studentTimetableStatus:status, studentTimetableSchool:{value:'both'},
     adminApp:{classList:{contains:()=>false}}
   };
   let pageshow;
   vm.runInNewContext(script,{
-    $:id=>elements[id],
+    $:id=>elements[id],teacherTransferBusy:false,bulkWriteSchedule:()=>{},
     getStepStaffAuth:()=>({systemPortalSessionToken:'test'}),
     WINTER_TIMETABLE_TRANSFER_URL:'https://example.test/',
     window:{addEventListener(name,handler){ pageshow=handler; }},
@@ -123,4 +125,39 @@ test('winter teacher apply button fills the form width and shows its running sta
   assert.equal(result.textContent,'講師担当欄を反映しています。');
   button.onclick();
   assert.equal(sends,1);
+});
+
+test('top teacher button opens the existing transfer preview with its own options', async () => {
+  const html = fs.readFileSync(new URL('../winter_admin.html', import.meta.url), 'utf8');
+  const script = html.slice(html.indexOf('let teacherTransferBusy'),html.indexOf('function setImportBusy'));
+  const buttonStates = [];
+  const submissions = [];
+  const elements = {
+    studentTimetableStatus:{classList:{toggle(){}},hidden:true},
+    includeConditionalTop:{checked:true},overwriteTeachersTop:{checked:false}
+  };
+  const context = vm.createContext({
+    $:id=>elements[id],tab:'slots',activeStudentTimetableAction:null,
+    canLeaveAdminEdits:()=>true,setStudentTimetableBusy:action=>buttonStates.push(action),
+    WINTER_TIMETABLE_TRANSFER_URL:'https://example.test/',
+    rest:async query=>query.startsWith('teachers?')?[{code:'1001',name:'テスト講師'}]:[
+      {teacher_code:'1001',date:'2026/12/22',slot_index:0,value:'○',school:'神領'},
+      {teacher_code:'1001',date:'2026/12/22',slot_index:1,value:'△',school:'大手町'}
+    ],
+    document:{body:{append(){}},createElement(tag){
+      if(tag!=='form')return {};
+      const fields = {};
+      return {append(field){fields[field.name]=field.value;},remove(){},submit(){submissions.push(fields);}};
+    }}
+  });
+  vm.runInContext(script,context);
+  const event = {currentTarget:{id:'studentTimetableTeacher'}};
+  await context.bulkWriteSchedule(event);
+  await context.bulkWriteSchedule(event);
+  assert.deepEqual(buttonStates,['teacher']);
+  assert.equal(submissions.length,1);
+  assert.equal(submissions[0].conditional,'1');
+  assert.equal(submissions[0].overwrite,'0');
+  assert.equal(submissions[0].studentAction,undefined);
+  assert.deepEqual(JSON.parse(submissions[0].payload).entries.map(row=>row.school),['神領','大手町']);
 });
