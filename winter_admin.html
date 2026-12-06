@@ -1804,18 +1804,21 @@ $('showBackupInfo').onclick=showLatestBackupInfo;
 $('adminLogout').onclick=logoutAdmin;
 $('adminReLoginForm').addEventListener('submit',reLoginAdmin);
 startAdmin().catch(e=>showStepLoginRequired(e.message||'認証サーバーに接続できませんでした。'));
-const studentTimetableButtons = [$('studentTimetableCreate'), $('studentTimetableUpdate')];
+let activeStudentTimetableAction = null;
 
-function setStudentTimetableBusy(busy){
-  for(const button of studentTimetableButtons)button.disabled=busy;
-  $('studentTimetableSchool').disabled=busy;
+function setStudentTimetableBusy(action){
+  activeStudentTimetableAction=action;
+  $('studentTimetableCreate').disabled=action==='create';
+  $('studentTimetableUpdate').disabled=action==='update';
+  $('studentTimetableSchool').disabled=action!==null;
 }
 
 function openStudentTimetablePreview(studentAction){
+  if(activeStudentTimetableAction!==null)return;
   const status=$('studentTimetableStatus');
   status.hidden=false;
   status.classList.remove('error');
-  setStudentTimetableBusy(true);
+  setStudentTimetableBusy(studentAction);
   try{
     const stepToken=String(getStepStaffAuth()?.systemPortalSessionToken||'').trim();
     if(!stepToken||$('adminApp').classList.contains('hidden'))throw new Error('STEP管理者としてログインしてください。');
@@ -1830,11 +1833,13 @@ function openStudentTimetablePreview(studentAction){
       form.append(field);
     }
     document.body.append(form);
-    status.textContent='確認画面を読み込み中…';
+    status.textContent=studentAction==='create'
+      ? '新規作成の確認画面を読み込み中…'
+      : '変更反映の確認画面を読み込み中…';
     form.submit();
     form.remove();
   }catch(error){
-    setStudentTimetableBusy(false);
+    setStudentTimetableBusy(null);
     status.classList.add('error');
     status.textContent=error.message;
   }
@@ -1843,7 +1848,7 @@ function openStudentTimetablePreview(studentAction){
 $('studentTimetableCreate').addEventListener('click',()=>openStudentTimetablePreview('create'));
 $('studentTimetableUpdate').addEventListener('click',()=>openStudentTimetablePreview('update'));
 window.addEventListener('pageshow',()=>{
-  setStudentTimetableBusy(false);
+  setStudentTimetableBusy(null);
   $('studentTimetableStatus').hidden=true;
 });
 </script>
