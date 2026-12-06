@@ -99,9 +99,18 @@ function winterExpandedFormula_(formula, sheetId, expansions) {
     (_,a,first,b,last) => a+winterExpandedRow_(sheetId,Number(first),expansions)+':'+b+winterExpandedRow_(sheetId,Number(last),expansions));
 }
 
+const WINTER_EARLY_INDIVIDUAL_DATES = ['2026-12-15','2026-12-16','2026-12-17','2026-12-18','2026-12-19'];
+const WINTER_EXTRA_INDIVIDUAL_DATES = [...WINTER_EARLY_INDIVIDUAL_DATES,'2027-01-05'];
+
+function winterStudentOutputDate_(label) {
+  const match = String(label ?? '').normalize('NFKC').match(/^12\/(1[5-9])(?:\s|\(|$)/);
+  return match ? '2026/12/' + match[1] : winterDate_(label);
+}
+
 function winterOpenSlotIndexes_(school, date) {
   if (date === '2026-12-20' && school === '神領' || date === '2027-01-04' && school === '大手町') return [];
   if (date === '2026-12-21' || school === '大手町' && date === '2027-01-05') return [3,4,5];
+  if (WINTER_EARLY_INDIVIDUAL_DATES.includes(date)) return [0,1,2,3,4,5];
   if (date >= '2026-12-20' && date <= '2026-12-28' || date === '2027-01-04' || date === '2027-01-05') return [0,1,2,3,4,5];
   return [];
 }
@@ -111,7 +120,7 @@ function winterExpansionLayouts_(school, sheetId, values, formulas, ranges, grou
   const layouts = [];
   const days = [];
   for (let i=1;i<values.length;i++) {
-    const next = winterDate_(values[i][0]);
+    const next = winterStudentOutputDate_(values[i][0]);
     if (next) days.push({date:next.replaceAll('/','-'), start:i+1});
   }
   const existingDates = new Set(days.map(day => day.date));
@@ -211,7 +220,7 @@ function readWinterStudentChanges_(mode, selection) {
     const gradeByCode = new Map(eligible.map(student => [student.code, student.grade]));
     const closedDates = [school === '神領' ? '2026-12-20' : '2027-01-04'];
     const plan = planSeasonStudentTimetable(activeRoster, sources, {
-      school, start:'2026-12-20', end:'2027-01-04', extraIndividualDates:['2027-01-05'], closedDates
+      school, start:'2026-12-20', end:'2027-01-04', extraIndividualDates:WINTER_EXTRA_INDIVIDUAL_DATES, closedDates
     });
     for (const lesson of plan.lessons) proposed.push({...lesson, grade:gradeByCode.get(lesson.code)});
     for (const issue of plan.errors) warnings.push(school + ' ' + issue.code + ' ' + issue.reason);
@@ -220,7 +229,7 @@ function readWinterStudentChanges_(mode, selection) {
     let date = '';
     let insideDay = false;
     for (const [index,row] of values.entries()) {
-      const next = winterDate_(row[0]);
+      const next = winterStudentOutputDate_(row[0]);
       if (next) {
         date = next.replaceAll('/', '-');
         insideDay = true;
@@ -229,9 +238,24 @@ function readWinterStudentChanges_(mode, selection) {
       dates[index] = date;
       lessonRows[index] = insideDay;
     }
+    // The lecturer transfer serves the regular winter dates. Read the early merged
+    // teacher cells here for the individual student changes.
+    for (const merge of mergeRanges) {
+      const earlyDate = dates[merge.row-1];
+      const slot = (merge.column-5)/4;
+      if (!WINTER_EARLY_INDIVIDUAL_DATES.includes(earlyDate) || dates[merge.row]!==earlyDate ||
+          !lessonRows[merge.row-1] || !lessonRows[merge.row] ||
+          merge.rows!==2 || merge.columns!==1 || !Number.isInteger(slot) || slot<0 || slot>=WINTER_SLOTS.length ||
+          byRow.has(merge.row+'|'+slot)) continue;
+      const group = {school,date:earlyDate.replaceAll('-','/'),slot,row:merge.row,col:merge.column,
+        existing:values[merge.row-1][merge.column-1],formula:formulas[merge.row-1][merge.column-1]};
+      groups.push(group);
+      byRow.set(merge.row+'|'+slot, group);
+      byRow.set((merge.row+1)+'|'+slot, group);
+    }
     for (const [index, row] of values.entries()) {
       date = dates[index];
-      if (!date || date < '2026-12-20' || date > '2027-01-05' || closedDates.includes(date)) continue;
+      if (!date || date < WINTER_EARLY_INDIVIDUAL_DATES[0] || date > '2027-01-05' || closedDates.includes(date)) continue;
       for (const [slotIndex, time] of WINTER_SLOTS.entries()) {
         const column = 3 + 4 * slotIndex;
         const group = byRow.get((index + 1) + '|' + slotIndex);
@@ -262,7 +286,7 @@ function readWinterStudentChanges_(mode, selection) {
           retained.add(student.code);
           continue;
         }
-        if (date === '2027-01-05' && !individual.has(student.code)) continue;
+        if (WINTER_EXTRA_INDIVIDUAL_DATES.includes(date) && !individual.has(student.code)) continue;
         if (mode === 'create' || managed.has(student.code)) current.push({...slot, code:student.code, name:student.name});
 
       }

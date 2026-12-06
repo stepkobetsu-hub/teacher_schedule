@@ -113,9 +113,9 @@ function discoverSeasonStudentSources(sheets, commonSheets) {
     const common = commonSheets[name];
     const individual = normalize(labels[0]) === '校名' && normalize(labels[2]) === '学年' &&
       normalize(labels[5]) === 'コード' && code !== '';
-    if (individual && !/^\d+$/.test(code)) throw new Error('G3 の生徒コードが不正です：' + name);
+    if (!common && individual && !/^\d+$/.test(code)) throw new Error('G3 の生徒コードが不正です：' + name);
     if (individual || common) {
-      sources.push({ school:header[0], grade:header[2], code:individual ? code : '', values });
+      sources.push({ school:header[0], grade:header[2], code:!common && individual ? code : '', values });
     }
   }
   return sources;
