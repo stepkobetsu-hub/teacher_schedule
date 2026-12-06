@@ -337,21 +337,34 @@ function winterStudentPreview_(params) {
     JSON.stringify({mode,school,staff,token,signature:plan.signature}), 600);
   const status = warnings.length ? '以下の項目を解消すると反映できます。' : canApply ?
     '内容を確認してから反映してください。' : '変更はありません。';
-  const script = canApply ? '<script>const b=document.querySelector("button"),s=document.querySelector("#status");' +
-    'b.onclick=()=>{if(!confirm("時間割を更新しますか？"))return;b.disabled=true;s.textContent="処理中…";' +
-    'google.script.run.withSuccessHandler(r=>{s.style.color="#14532d";s.textContent=r;})' +
-    '.withFailureHandler(e=>{s.style.color="#991b1b";s.textContent=e.message;})' +
+  const create = mode === 'create';
+  const instructions = create
+    ? '選択校舎の生徒時間割を作成します。既存の講師担当欄を空欄にする予定は' + plan.summary.teacherClears + '件です。'
+    : '下の一覧にある生徒時間割の差分を反映します。既存の講師担当は保持します。';
+  const script = canApply ? '<script>const b=document.getElementById("apply"),s=document.getElementById("status"),' +
+    'ack=document.getElementById("confirm-rebuild");' +
+    'if(ack)ack.onchange=()=>{b.disabled=!ack.checked;};' +
+    'b.onclick=()=>{if(b.disabled||(ack&&!ack.checked))return;b.disabled=true;if(ack)ack.disabled=true;' +
+    's.style.color="";s.textContent="処理中…";' +
+    'google.script.run.withSuccessHandler(r=>{s.style.color="#14532d";s.textContent=r;b.hidden=true;})' +
+    '.withFailureHandler(e=>{s.style.color="#991b1b";s.textContent="反映できませんでした。"+e.message;' +
+    'if(ack)ack.disabled=false;b.disabled=false;})' +
     '.winterStudentApply(' + JSON.stringify(nonce) + ');};</script>' : '';
+  const apply = canApply
+    ? (create ? '<p><label><input type="checkbox" id="confirm-rebuild"> 作成内容と講師担当欄の初期化を確認しました</label></p>' : '') +
+      '<p><button id="apply" type="button"' + (create ? ' disabled' : '') + '>' +
+      (create ? 'バックアップして新規作成する' : '変更を反映する') + '</button></p>'
+    : '';
   return HtmlService.createHtmlOutput('<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<base target="_top"><title>' + subtitle + '</title><style>body{font:16px system-ui;color:#172554;margin:24px}' +
     'main{max-width:1050px;margin:auto}table{border-collapse:collapse;width:100%}td,th{padding:8px;border-bottom:1px solid #cbd5e1;text-align:left}' +
     'strong{color:#9a3412}button{font:inherit;background:#1d4ed8;color:white;border:0;border-radius:6px;padding:12px 18px}#status{font-weight:700;white-space:pre-wrap}</style>' +
     '<main><h1>' + subtitle + '</h1><p>' + esc(plan.schools.join('・')) + '　' + plan.summary.students + '名／' + plan.summary.lessons + 'コマ</p>' +
-    '<p>' + text + '</p><p>追加する時間割行：' + plan.expansions.reduce((n,x)=>n+x.rowCount+(x.addSummary ? 1 : 0),0) + '行（担当欄は2行結合）</p><p role="status" id="status">' + status + '</p>' +
+    '<p>' + esc(instructions) + '</p><p>' + text + '</p><p>追加する時間割行：' + plan.expansions.reduce((n,x)=>n+x.rowCount+(x.addSummary ? 1 : 0),0) + '行（担当欄は2行結合）</p><p role="status" id="status">' + status + '</p>' +
     (warnings.length ? '<ul><li>' + warnings.map(esc).join('</li><li>') + '</li></ul>' : '') +
     notCreated +
     (rows ? '<table><thead><tr><th>変更</th><th>変更前</th><th>変更後</th><th>講師担当</th></tr></thead><tbody>' + rows + '</tbody></table>' : '') +
-    (canApply ? '<p><button type="button">' + (mode === 'create' ? 'バックアップして新規作成する' : '変更を反映する') + '</button></p>' : '') +
+    apply +
     '<p><a href="' + WINTER_ADMIN_URL + '">管理者画面へ戻る</a></p></main>' + script + '</html>').setTitle(subtitle);
 }
 

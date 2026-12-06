@@ -209,7 +209,7 @@ test('lists master exclusions in preview while keeping confirmation available', 
     WINTER_SHEETS:{神領:'神領時間割'}, WINTER_ADMIN_URL:'https://example.test/',
     winterStudentAuth_:()=> 'staff',
     readWinterStudentChanges_:()=> ({
-      schools:['神領'],summary:{students:1,lessons:1,added:1,removed:0,moved:0,subjects:0},
+      schools:['神領'],summary:{students:1,lessons:1,added:1,removed:0,moved:0,subjects:0,teacherClears:2},
       warnings:[],blocked:[],notCreated:['神領 9001 テスト <除外> — B列が空欄のため作成対象外'],
       edits:[{}],teacherClears:[],changes:[],expansions:[],signature:'fresh'
     }),
@@ -222,4 +222,35 @@ test('lists master exclusions in preview while keeping confirmation available', 
   assert.match(html,/&lt;除外&gt;/);
   assert.match(html,/変更を反映する<\/button>/);
   assert.doesNotMatch(html,/以下の項目を解消すると反映できます/);
+  assert.match(html,/既存の講師担当は保持します/);
+  assert.doesNotMatch(html,/id="confirm-rebuild"/);
+  const create = context.winterStudentPreview_({studentAction:'create',school:'神領',stepToken:'test'});
+  assert.match(create,/講師担当欄を空欄にする予定は2件/);
+  assert.match(create,/id="confirm-rebuild"/);
+  assert.match(create,/id="apply" type="button" disabled/);
+
+  for (const [page, isCreate] of [[html,false],[create,true]]) {
+    const button = {disabled:isCreate};
+    const status = {style:{}};
+    const checkbox = {checked:false};
+    const elements = {apply:button,status,'confirm-rebuild':isCreate?checkbox:null};
+    let submitted = 0;
+    const runner = {
+      withSuccessHandler(){ return this; },
+      withFailureHandler(){ return this; },
+      winterStudentApply(nonce){ assert.equal(nonce,'nonce'); submitted++; }
+    };
+    vm.runInNewContext(page.match(/<script>([\s\S]*)<\/script>/)[1], {
+      document:{getElementById:id=>elements[id]},google:{script:{run:runner}}
+    });
+    if (isCreate) {
+      button.onclick();
+      assert.equal(submitted,0);
+      checkbox.checked = true;
+      checkbox.onchange();
+    }
+    button.onclick();
+    assert.equal(submitted,1);
+    assert.equal(status.textContent,'処理中…');
+  }
 });
