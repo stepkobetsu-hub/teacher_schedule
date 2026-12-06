@@ -245,7 +245,8 @@ function readWinterStudentChanges_(mode, selection) {
       const slot = (merge.column-5)/4;
       if (!WINTER_EARLY_INDIVIDUAL_DATES.includes(earlyDate) || dates[merge.row]!==earlyDate ||
           !lessonRows[merge.row-1] || !lessonRows[merge.row] ||
-          merge.rows!==2 || merge.columns!==1 || !Number.isInteger(slot) || slot<0 || slot>=WINTER_SLOTS.length) continue;
+          merge.rows!==2 || merge.columns!==1 || !Number.isInteger(slot) || slot<0 || slot>=WINTER_SLOTS.length ||
+          byRow.has(merge.row+'|'+slot)) continue;
       const group = {school,date:earlyDate.replaceAll('-','/'),slot,row:merge.row,col:merge.column,
         existing:values[merge.row-1][merge.column-1],formula:formulas[merge.row-1][merge.column-1]};
       groups.push(group);
