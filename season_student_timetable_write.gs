@@ -79,6 +79,7 @@ function placeSeasonStudentChanges_(changes, slots, replace, layouts = []) {
 // Explicit policy: middle-school students without an individual schedule attend the common schedule.
 // Programming-only and students without a common grade are retained from the existing schedule.
 function winterStudentParticipation_(student, individual, rules) {
+  if (student.masterNonParticipant) return 'notParticipating';
   if (student.programmingOnly) return 'existing';
   if (rules[student.code] === 'excluded') return 'excluded';
   if (individual.has(student.code)) return 'individual';
@@ -88,7 +89,7 @@ function winterStudentParticipation_(student, individual, rules) {
 
 // Original row coordinates remain stable throughout planning; every insert is two rows or a multiple.
 function winterExpandedRow_(sheetId, row, expansions) {
-  return row + expansions.filter(x => x.sheetId === sheetId && x.at <= row).reduce((n,x) => n+x.rowCount,0);
+  return row + expansions.filter(x => x.sheetId === sheetId && x.at <= row).reduce((n,x) => n+x.rowCount+(x.addSummary ? 1 : 0),0);
 }
 
 function winterExpandedFormula_(formula, sheetId, expansions) {
@@ -106,26 +107,35 @@ function winterOpenSlotIndexes_(school, date) {
 }
 
 // Find an insertion boundary inside each existing date block without splitting any merged cell.
-function winterExpansionLayouts_(school, sheetId, values, formulas, ranges, groups, slots, times) {
+function winterExpansionLayouts_(school, sheetId, values, formulas, ranges, groups, slots, times, requestedDates = [], maxRows = values.length) {
   const layouts = [];
   const days = [];
   for (let i=1;i<values.length;i++) {
     const next = winterDate_(values[i][0]);
     if (next) days.push({date:next.replaceAll('/','-'), start:i+1});
   }
-  for (let i=0;i<days.length;i++) {
-    const {date,start} = days[i];
-    const end = (days[i+1]?.start || values.length+1)-1;
+  const existingDates = new Set(days.map(day => day.date));
+  const missingDates = [...new Set(requestedDates)].filter(date => !existingDates.has(date)).sort();
+  const allDays = days.map(({date,start},i) => ({date,start,end:(days[i+1]?.start || values.length+1)-1}));
+  for (const date of missingDates) {
+    const next = days.find(day => day.date > date);
+    const at = next?.start || values.length+1;
+    allDays.push({date,start:at,end:at,newDay:true});
+  }
+  const cutsMerge = at => ranges.some(r => r.row<at && r.row+r.rows>at);
+  for (const {date,start,end,newDay} of allDays) {
     const indexes = winterOpenSlotIndexes_(school,date);
-    if (!indexes.length || end <= start) continue;
+    if (!indexes.length) continue;
     const summary = values.findIndex((row,j) => j>=start && j<end && (/^本日の授業数/.test(row[0]) || formulas[j][0]))+1;
-    let at = summary || end;
-    while (at>start && ranges.some(r => r.row<at && r.row+r.rows>at)) at--;
-    if (at<=start) {
-      at = summary || end;
-      while (at<=end && ranges.some(r => r.row<at && r.row+r.rows>at)) at++;
-    }
-    if (at<=start || at>end) continue;
+    let at = newDay ? start : summary || end;
+    while (!newDay && at>start && cutsMerge(at)) at--;
+    // A compact day can have a teacher merge that spans its two rows, including the
+    // summary row. Append at the date boundary and relocate the compact summary.
+    const compactSummary = summary === start+1 && formulas[summary-1][0] &&
+      !ranges.some(r => r.column <= 2 && r.row <= summary && r.row+r.rows > summary);
+    const relocateSummary = !newDay && at<=start && compactSummary ? summary : 0;
+    if (relocateSummary) at = end+1;
+    if (cutsMerge(at) || (!newDay && !relocateSummary && (at<=start || at>end))) continue;
     const templates = [];
     for (let k=0;k<times.length;k++) {
       const candidates = groups.filter(g => g.school===school && g.slot===k &&
@@ -137,7 +147,10 @@ function winterExpansionLayouts_(school, sheetId, values, formulas, ranges, grou
     }
     const available = indexes.filter(k => templates.some(t => t.slot===k && t.pair));
     if (!available.length) continue;
-    layouts.push({school,sheetId,date,at,slotIndexes:available,times:available.map(k=>times[k]),templates});
+    layouts.push({school,sheetId,date,at,slotIndexes:available,times:available.map(k=>times[k]),templates,
+      maxRows,newDay:Boolean(newDay),relocateSummary,addSummary:Boolean(newDay || relocateSummary),
+      summaryFormulas:relocateSummary ? formulas[relocateSummary-1].slice(0,2) : [],
+      clearPlaceholder:!newDay && values[start-1][2] === '授業予定なし' && !formulas[start-1][2] ? start : 0});
   }
   return layouts;
 }
@@ -153,7 +166,7 @@ function readWinterStudentChanges_(mode, selection) {
     throw new Error('生徒時間割の参加区分設定が不正です。');
   }
   const groups = winterRead_(ss).groups;
-  const slots = [], current = [], proposed = [], warnings = [], teachers = [], outputSignature = [], layouts = [], formulaCells = [];
+  const slots = [], current = [], proposed = [], warnings = [], notCreated = [], teachers = [], outputSignature = [], layouts = [], formulaCells = [];
   for (const school of schools) {
     const sheet = ss.getSheetByName(WINTER_SHEETS[school]);
     const data = sheet.getRange(1, 1, sheet.getLastRow(), 26);
@@ -174,8 +187,18 @@ function readWinterStudentChanges_(mode, selection) {
       });
     }
     const eligible = roster.filter(student => student.school === school);
+    for (const student of eligible) {
+      if (student.masterNonParticipant === undefined) {
+        warnings.push(school + ' ' + student.code + ' 生徒マスタのB列を確認できません。');
+      } else if (student.masterNonParticipant) {
+        notCreated.push(school + ' ' + student.code + ' ' + student.name + ' — 生徒マスタのB列が' +
+          student.masterNonParticipant + 'のため作成対象外');
+      }
+    }
     const individual = new Set(sources.filter(source => source.code).map(source => source.code));
-    const participation = new Map(eligible.map(student=>[student.code,winterStudentParticipation_(student,individual,rules)]));
+    const participation = new Map(eligible.map(student => [
+      student.code, student.masterNonParticipant === undefined ? 'unmatched' : winterStudentParticipation_(student,individual,rules)
+    ]));
     const managed = new Set(eligible.filter(student => ['individual','common'].includes(participation.get(student.code))).map(student => student.code));
     const byName = new Map();
     for (const student of eligible) {
@@ -226,6 +249,7 @@ function readWinterStudentChanges_(mode, selection) {
           if (mode === 'create') warnings.push(school + ' ' + date + ' ' + time + ' 在籍マスターとの照合が必要な既存授業');
           continue;
         }
+        if (['notParticipating','unmatched'].includes(participation.get(student.code))) continue;
         const candidate = plan.lessons.find(lesson => lesson.code === student.code &&
           lesson.date === date && lesson.time === time);
         if (rules[student.code] !== 'excluded' && /プロ|入試特訓|申込者未確認/.test(norm(subject)) &&
@@ -250,7 +274,7 @@ function readWinterStudentChanges_(mode, selection) {
         }
       }
     }
-    layouts.push(...winterExpansionLayouts_(school,sheet.getSheetId(),values,formulas,mergeRanges,groups,slots.filter(s=>s.school===school),WINTER_SLOTS));
+    layouts.push(...winterExpansionLayouts_(school,sheet.getSheetId(),values,formulas,mergeRanges,groups,slots.filter(s=>s.school===school),WINTER_SLOTS,plan.lessons.map(l=>l.date),sheet.getMaxRows()));
     for (let r=0;r<formulas.length;r++) for (let c=0;c<formulas[r].length;c++) if (formulas[r][c]) formulaCells.push({sheetId:sheet.getSheetId(),row:r+1,column:c+1,formula:formulas[r][c]});
     outputSignature.push([school, values, formulas, [...merged]]);
   }
@@ -264,8 +288,8 @@ function readWinterStudentChanges_(mode, selection) {
     subjects:placed.changes.filter(change => change.type === 'subject').length,
     existing:current.length, teacherClears:teacherClears.length
   };
-  const signature = winterDirectHash_(JSON.stringify([outputSignature, proposed, warnings, placed.edits, placed.expansions, teacherClears]));
-  return { ss, schools, ...placed, warnings, teacherClears, summary, signature, formulaCells };
+  const signature = winterDirectHash_(JSON.stringify([outputSignature, proposed, warnings, notCreated, placed.edits, placed.expansions, teacherClears]));
+  return { ss, schools, ...placed, warnings, notCreated, teacherClears, summary, signature, formulaCells };
 }
 
 function winterStudentAuth_(token) {
@@ -303,26 +327,44 @@ function winterStudentPreview_(params) {
   const rows = plan.changes.map(change => '<tr><td>' + labels[change.type] + '</td><td>' +
     esc(lessonText(change.before)) + '</td><td>' + esc(lessonText(change.after)) +
     '</td><td>' + (change.teacherReview ? '<strong>担当の再確認</strong>' : '') + '</td></tr>').join('');
+  const notCreated = plan.notCreated.length
+    ? '<details open><summary>生徒マスタB列により作成対象外：' + plan.notCreated.length +
+      '名</summary><ul><li>' + plan.notCreated.map(esc).join('</li><li>') + '</li></ul></details>'
+    : '';
   const canApply = !warnings.length && Boolean(plan.edits.length || plan.teacherClears.length);
   const nonce = Utilities.getUuid();
   if (canApply) CacheService.getUserCache().put('student:' + nonce,
     JSON.stringify({mode,school,staff,token,signature:plan.signature}), 600);
   const status = warnings.length ? '以下の項目を解消すると反映できます。' : canApply ?
     '内容を確認してから反映してください。' : '変更はありません。';
-  const script = canApply ? '<script>const b=document.querySelector("button"),s=document.querySelector("#status");' +
-    'b.onclick=()=>{if(!confirm("時間割を更新しますか？"))return;b.disabled=true;s.textContent="処理中…";' +
-    'google.script.run.withSuccessHandler(r=>{s.style.color="#14532d";s.textContent=r;})' +
-    '.withFailureHandler(e=>{s.style.color="#991b1b";s.textContent=e.message;})' +
+  const create = mode === 'create';
+  const instructions = create
+    ? '選択校舎の生徒時間割を作成します。既存の講師担当欄を空欄にする予定は' + plan.summary.teacherClears + '件です。'
+    : '下の一覧にある生徒時間割の差分を反映します。既存の講師担当は保持します。';
+  const script = canApply ? '<script>const b=document.getElementById("apply"),s=document.getElementById("status"),' +
+    'ack=document.getElementById("confirm-rebuild");' +
+    'if(ack)ack.onchange=()=>{b.disabled=!ack.checked;};' +
+    'b.onclick=()=>{if(b.disabled||(ack&&!ack.checked))return;b.disabled=true;if(ack)ack.disabled=true;' +
+    's.style.color="";s.textContent="処理中…";' +
+    'google.script.run.withSuccessHandler(r=>{s.style.color="#14532d";s.textContent=r;b.hidden=true;})' +
+    '.withFailureHandler(e=>{s.style.color="#991b1b";s.textContent="反映できませんでした。"+e.message;' +
+    'if(ack)ack.disabled=false;b.disabled=false;})' +
     '.winterStudentApply(' + JSON.stringify(nonce) + ');};</script>' : '';
+  const apply = canApply
+    ? (create ? '<p><label><input type="checkbox" id="confirm-rebuild"> 作成内容と講師担当欄の初期化を確認しました</label></p>' : '') +
+      '<p><button id="apply" type="button"' + (create ? ' disabled' : '') + '>' +
+      (create ? 'バックアップして新規作成する' : '変更を反映する') + '</button></p>'
+    : '';
   return HtmlService.createHtmlOutput('<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<base target="_top"><title>' + subtitle + '</title><style>body{font:16px system-ui;color:#172554;margin:24px}' +
     'main{max-width:1050px;margin:auto}table{border-collapse:collapse;width:100%}td,th{padding:8px;border-bottom:1px solid #cbd5e1;text-align:left}' +
     'strong{color:#9a3412}button{font:inherit;background:#1d4ed8;color:white;border:0;border-radius:6px;padding:12px 18px}#status{font-weight:700;white-space:pre-wrap}</style>' +
     '<main><h1>' + subtitle + '</h1><p>' + esc(plan.schools.join('・')) + '　' + plan.summary.students + '名／' + plan.summary.lessons + 'コマ</p>' +
-    '<p>' + text + '</p><p>追加する時間割行：' + plan.expansions.reduce((n,x)=>n+x.rowCount,0) + '行（担当欄は2行結合）</p><p role="status" id="status">' + status + '</p>' +
+    '<p>' + esc(instructions) + '</p><p>' + text + '</p><p>追加する時間割行：' + plan.expansions.reduce((n,x)=>n+x.rowCount+(x.addSummary ? 1 : 0),0) + '行（担当欄は2行結合）</p><p role="status" id="status">' + status + '</p>' +
     (warnings.length ? '<ul><li>' + warnings.map(esc).join('</li><li>') + '</li></ul>' : '') +
+    notCreated +
     (rows ? '<table><thead><tr><th>変更</th><th>変更前</th><th>変更後</th><th>講師担当</th></tr></thead><tbody>' + rows + '</tbody></table>' : '') +
-    (canApply ? '<p><button type="button">' + (mode === 'create' ? 'バックアップして新規作成する' : '変更を反映する') + '</button></p>' : '') +
+    apply +
     '<p><a href="' + WINTER_ADMIN_URL + '">管理者画面へ戻る</a></p></main>' + script + '</html>').setTitle(subtitle);
 }
 
@@ -358,13 +400,53 @@ function winterStudentApply(nonce) {
       }
     });
     const expansions = plan.expansions || [];
-    const insertedStart = x => winterExpandedRow_(x.sheetId,x.at,expansions)-x.rowCount;
-    for (const x of [...expansions].sort((a,b)=>a.sheetId-b.sheetId || b.at-a.at)) {
-      requests.push({insertDimension:{range:{sheetId:x.sheetId,dimension:'ROWS',startIndex:x.at-1,endIndex:x.at-1+x.rowCount},inheritFromBefore:true}});
+    const addedRows = x => x.rowCount+(x.addSummary ? 1 : 0);
+    const insertedStart = x => x.at + expansions.filter(other => other.sheetId===x.sheetId &&
+      (other.at<x.at || (other.at===x.at && other.date<x.date))).reduce((n,other)=>n+addedRows(other),0);
+    const availableRows = new Map(expansions.map(x=>[x.sheetId,x.maxRows]));
+    for (const x of [...expansions].sort((a,b)=>a.sheetId-b.sheetId || b.at-a.at || b.date.localeCompare(a.date))) {
+      const maxRows = availableRows.get(x.sheetId);
+      const endIndex = x.at-1+addedRows(x);
+      if (x.at === maxRows+1) {
+        requests.push({appendDimension:{sheetId:x.sheetId,dimension:'ROWS',length:addedRows(x)}});
+        availableRows.set(x.sheetId,endIndex);
+        continue;
+      }
+      const padding = Math.max(0,endIndex-maxRows);
+      if (padding) requests.push({appendDimension:{sheetId:x.sheetId,dimension:'ROWS',length:padding}});
+      requests.push({insertDimension:{range:{sheetId:x.sheetId,dimension:'ROWS',startIndex:x.at-1,endIndex},inheritFromBefore:true}});
+      availableRows.set(x.sheetId,maxRows+padding+addedRows(x));
     }
     const grid = (sheetId,row,rows,col,cols) => ({sheetId,startRowIndex:row-1,endRowIndex:row-1+rows,startColumnIndex:col-1,endColumnIndex:col-1+cols});
     for (const x of expansions) {
       const first = insertedStart(x);
+      if (x.clearPlaceholder) requests.push(update(x.sheetId,winterExpandedRow_(x.sheetId,x.clearPlaceholder,expansions),3,''));
+      if (x.newDay) {
+        const d = new Date(x.date+'T00:00:00Z');
+        const weekday = '日月火水木金土'[d.getUTCDay()];
+        requests.push(update(x.sheetId,first,1,(d.getUTCMonth()+1)+'/'+d.getUTCDate()+'（'+weekday+'）'),
+          update(x.sheetId,first,2,weekday));
+      }
+      if (x.addSummary) {
+        if (x.relocateSummary) {
+          const oldSummary = winterExpandedRow_(x.sheetId,x.relocateSummary,expansions);
+          requests.push(update(x.sheetId,oldSummary,1,''),update(x.sheetId,oldSummary,2,''));
+        }
+        const summary = first+x.rowCount;
+        const count = (base, condition) => x.slotIndexes.map(k => {
+          const col = String.fromCharCode(base+k*4);
+          return 'COUNTIF('+col+first+':'+col+(summary-1)+',"'+condition+'")';
+        }).join('+');
+        const formula = (index, fallback) => {
+          const original = x.summaryFormulas[index];
+          if (!original) return fallback;
+          const oldRow = winterExpandedRow_(x.sheetId,x.relocateSummary,expansions);
+          return winterExpandedFormula_(original,x.sheetId,expansions)
+            .replace(/(:\$?[A-Z]{1,2}\$?)(\d+)/g, (match,col,row) => Number(row)===oldRow ? col+(summary-1) : match);
+        };
+        requests.push(update(x.sheetId,summary,1,formula(0,'="授業 "&('+count(68,'?*')+')'),true),
+          update(x.sheetId,summary,2,formula(1,'="先生 "&('+count(69,'?*')+')'),true));
+      }
       for (const template of x.templates) {
         const col = 3 + template.slot*4;
         const donor = winterExpandedRow_(x.sheetId,template.row,expansions);
@@ -387,6 +469,7 @@ function winterStudentApply(nonce) {
     }
     for (const teacher of plan.teacherClears) requests.push(update(teacher.sheetId,winterExpandedRow_(teacher.sheetId,teacher.row,expansions),teacher.column,''));
     for (const cell of plan.formulaCells || []) {
+      if (expansions.some(x=>x.sheetId===cell.sheetId && x.relocateSummary===cell.row)) continue;
       if (cell.column>2 || !expansions.some(x=>x.sheetId===cell.sheetId)) continue;
       const formula = winterExpandedFormula_(cell.formula,cell.sheetId,expansions);
       if (formula!==cell.formula) requests.push(update(cell.sheetId,winterExpandedRow_(cell.sheetId,cell.row,expansions),cell.column,formula,true));

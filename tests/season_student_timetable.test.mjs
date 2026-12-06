@@ -152,3 +152,105 @@ test('backs up the destination and writes only student cell values in one batch'
   assert.throws(() => context.winterStudentApply(nonce), /プレビューし直してください/);
   assert.deepEqual(calls, ['released']);
 });
+
+test('creates capacity for a compact day and for a requested day missing from the output tab', () => {
+  const values = [
+    ['日付'], ['12/20（日）'], ['授業 0'], ['12/21（月）', '月', '授業予定なし'],
+    ['授業 0'], ['12/22（火）'], [], [], ['授業 0']
+  ];
+  const formulas = values.map(value => value[0] === '授業 0' ? ['=COUNTA(P4:P5)', '=COUNTA(Q4:Q5)'] : []);
+  context.winterDate_ = value => ({
+    '12/20（日）':'2026/12/20', '12/21（月）':'2026/12/21', '12/22（火）':'2026/12/22'
+  })[value] || '';
+  const school = '大手町';
+  const times = ['13:00','14:20','15:45','17:10','18:35','20:00'];
+  const groups = [{school, date:'2026/12/22', slot:3, row:6}];
+  const slots = [{row:6, time:'17:10', label:'テスト', subject:'英語', editable:true}];
+  const layouts = context.winterExpansionLayouts_(school,1,values,formulas,[{row:4,rows:2,column:17}],
+    groups,slots,times,['2027-01-04','2027-01-05'],9);
+  const compact = layouts.find(layout => layout.date === '2026-12-21');
+  const missing = layouts.find(layout => layout.date === '2027-01-05');
+  assert.equal(compact.at, 6);
+  assert.equal(compact.relocateSummary, 5);
+  assert.equal(compact.clearPlaceholder, 4);
+  assert.equal(compact.addSummary, true);
+  assert.equal(missing.at, 10);
+  assert.equal(missing.newDay, true);
+  assert.equal(missing.addSummary, true);
+  assert.equal(layouts.some(layout => layout.date === '2027-01-04'), false);
+  const changes = [compact, missing].map(({date}) => ({type:'add',
+    after:{school,date,time:'17:10',name:'テスト',grade:'中１',subject:'英語'}}));
+  const plan = place(changes,[],false,layouts);
+  assert.equal(plan.blocked.length, 0);
+  assert.deepEqual(Array.from(plan.expansions,x=>[x.date,x.rowCount]), [['2026-12-21',2],['2027-01-05',2]]);
+  assert.equal(context.winterExpandedRow_(1,6,plan.expansions),9);
+});
+
+test('matches the student master by code and excludes zero or blank before selecting individual lessons', () => {
+  vm.runInContext(readFileSync(new URL('../season_student_timetable_audit.gs', import.meta.url), 'utf8'), context);
+  const normalize = value => String(value ?? '').normalize('NFKC').replace(/\s/g, '');
+  const flags = context.winterMasterParticipation_([
+    ['生徒番号','数'], [9001,0], [9002,''], ['９００３',' ０ '], [9004,1]
+  ], normalize);
+  const participation = context.winterStudentParticipation_;
+  assert.equal(flags.get('9001'),'0');
+  assert.equal(flags.get('9002'),'空欄');
+  assert.equal(flags.get('9003'),'0');
+  assert.equal(flags.get('9004'),'');
+  assert.equal(flags.has('9005'),false);
+  for (const code of ['9001','9002','9003','9004']) {
+    const student = {code,grade:'中１',masterNonParticipant:flags.get(code)};
+    assert.equal(participation(student,new Set([code]),{}),code==='9004'?'individual':'notParticipating');
+  }
+});
+
+test('lists master exclusions in preview while keeping confirmation available', () => {
+  Object.assign(context, {
+    WINTER_SHEETS:{神領:'神領時間割'}, WINTER_ADMIN_URL:'https://example.test/',
+    winterStudentAuth_:()=> 'staff',
+    readWinterStudentChanges_:()=> ({
+      schools:['神領'],summary:{students:1,lessons:1,added:1,removed:0,moved:0,subjects:0,teacherClears:2},
+      warnings:[],blocked:[],notCreated:['神領 9001 テスト <除外> — B列が空欄のため作成対象外'],
+      edits:[{}],teacherClears:[],changes:[],expansions:[],signature:'fresh'
+    }),
+    Utilities:{getUuid:()=> 'nonce'},
+    CacheService:{getUserCache:()=> ({put:()=> {}})},
+    HtmlService:{createHtmlOutput: html => ({setTitle:()=> html})}
+  });
+  const html = context.winterStudentPreview_({studentAction:'update',school:'神領',stepToken:'test'});
+  assert.match(html,/生徒マスタB列により作成対象外：1名/);
+  assert.match(html,/&lt;除外&gt;/);
+  assert.match(html,/変更を反映する<\/button>/);
+  assert.doesNotMatch(html,/以下の項目を解消すると反映できます/);
+  assert.match(html,/既存の講師担当は保持します/);
+  assert.doesNotMatch(html,/id="confirm-rebuild"/);
+  const create = context.winterStudentPreview_({studentAction:'create',school:'神領',stepToken:'test'});
+  assert.match(create,/講師担当欄を空欄にする予定は2件/);
+  assert.match(create,/id="confirm-rebuild"/);
+  assert.match(create,/id="apply" type="button" disabled/);
+
+  for (const [page, isCreate] of [[html,false],[create,true]]) {
+    const button = {disabled:isCreate};
+    const status = {style:{}};
+    const checkbox = {checked:false};
+    const elements = {apply:button,status,'confirm-rebuild':isCreate?checkbox:null};
+    let submitted = 0;
+    const runner = {
+      withSuccessHandler(){ return this; },
+      withFailureHandler(){ return this; },
+      winterStudentApply(nonce){ assert.equal(nonce,'nonce'); submitted++; }
+    };
+    vm.runInNewContext(page.match(/<script>([\s\S]*)<\/script>/)[1], {
+      document:{getElementById:id=>elements[id]},google:{script:{run:runner}}
+    });
+    if (isCreate) {
+      button.onclick();
+      assert.equal(submitted,0);
+      checkbox.checked = true;
+      checkbox.onchange();
+    }
+    button.onclick();
+    assert.equal(submitted,1);
+    assert.equal(status.textContent,'処理中…');
+  }
+});

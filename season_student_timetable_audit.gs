@@ -1,20 +1,38 @@
+// 生徒マスタの A 列で照合し、B 列の値を表示する理由に変換する。
+function winterMasterParticipation_(rows, normalize) {
+  const participation = new Map();
+  for (const [id,value] of rows) {
+    const code = normalize(id);
+    if (!/^\d+$/.test(code)) continue;
+    if (participation.has(code)) throw new Error('生徒マスタの生徒番号が重複しています：' + code);
+    const flag = normalize(value);
+    participation.set(code, flag === '' ? '空欄' : flag === '0' ? '0' : '');
+  }
+  return participation;
+}
+
 // Apps Script エディタから実行する読み取り専用の比較。既存の転記処理と同じプロジェクトで使用。
 function readWinterStudentInputs_() {
   const props = PropertiesService.getScriptProperties();
   const masterId = props.getProperty('SEASON_STUDENT_MASTER_ID');
   if (!masterId) throw new Error('SEASON_STUDENT_MASTER_ID に生徒マスターの ID を設定してください。');
   const ss = SpreadsheetApp.openById(WINTER_DIRECT_ID);
-  const masterSheet = SpreadsheetApp.openById(masterId).getSheetByName('時間割マスタ');
+  const master = SpreadsheetApp.openById(masterId);
+  const masterSheet = master.getSheetByName('時間割マスタ');
+  const studentMaster = master.getSheetByName('☆マスタ');
+  if (!studentMaster) throw new Error('生徒マスタ「☆マスタ」がありません。');
   if (!masterSheet) throw new Error('時間割マスタがありません。');
   const rows = masterSheet.getDataRange().getDisplayValues();
   const norm = value => String(value ?? '').normalize('NFKC').replace(/\s/g, '');
+  const masterParticipation = winterMasterParticipation_(
+    studentMaster.getRange(1, 1, Math.max(1, studentMaster.getLastRow()), 2).getValues(), norm);
   const columns = ['生徒番号', '氏名', '学年', '教室', '標準コース'].map(name => rows[1]?.indexOf(name));
   if (columns.some(column => column == null || column < 0)) throw new Error('時間割マスタの見出しを確認してください。');
   const [codeCol, nameCol, gradeCol, schoolCol, courseCol] = columns;
   const roster = rows.slice(2).filter(row => /^\d+$/.test(norm(row[codeCol]))).map(row => ({
     code:norm(row[codeCol]), name:row[nameCol], grade:row[gradeCol],
     school:norm(row[schoolCol]) === '大手' ? '大手町' : norm(row[schoolCol]),
-    active:true, programmingOnly:/^プロ/.test(norm(row[courseCol]))
+    active:true, masterNonParticipant:masterParticipation.get(norm(row[codeCol])), programmingOnly:/^プロ/.test(norm(row[courseCol]))
   }));
 
   const commonNames = new Set(['神領中1','神領中2','神領中3','大手中1','大手中2','大手中3']);
@@ -65,6 +83,7 @@ function auditWinter2026StudentTimetable() {
         if (!label || !subject) continue;
         const student = byName.get(label[1] + '|' + label[2]);
         if (!student) { unidentified++; continue; }
+        if (student.masterNonParticipant !== '') continue;
         existing.push({
           code:student.code, name:student.name, school, date, time, subject,
           teacher:assigned.get([school, index + 1, slot].join('|')) || row[column + 2]
@@ -72,13 +91,14 @@ function auditWinter2026StudentTimetable() {
       }
     }
 
-    const result = planSeasonStudentTimetable(roster, sources, {
+    const result = planSeasonStudentTimetable(roster.filter(student => student.masterNonParticipant === ''), sources, {
       school, start:'2026-12-20', end:'2027-01-04', extraIndividualDates:['2027-01-05'],
       closedDates:[school === '神領' ? '2026-12-20' : '2027-01-04']
     });
     const changes = compareSeasonStudentTimetable(existing, result.lessons);
     results.push({
-      school, enrolled:students.length, existing:existing.length, proposed:result.lessons.length,
+      school, enrolled:students.length, skipped:students.filter(student=>student.masterNonParticipant).length,
+      unmatchedMaster:students.filter(student=>student.masterNonParticipant===undefined).length, existing:existing.length, proposed:result.lessons.length,
       adds:changes.filter(change => change.type === 'add').length,
       removals:changes.filter(change => change.type === 'remove').length,
       moves:changes.filter(change => change.type === 'move').length,
