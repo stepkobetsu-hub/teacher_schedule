@@ -113,9 +113,9 @@ function discoverSeasonStudentSources(sheets, commonSheets) {
     const common = commonSheets[name];
     const individual = normalize(labels[0]) === '校名' && normalize(labels[2]) === '学年' &&
       normalize(labels[5]) === 'コード' && code !== '';
-    if (individual && !/^\d+$/.test(code)) throw new Error('G3 の生徒コードが不正です：' + name);
+    if (!common && individual && !/^\d+$/.test(code)) throw new Error('G3 の生徒コードが不正です：' + name);
     if (individual || common) {
-      sources.push({ school:header[0], grade:header[2], code:individual ? code : '', values });
+      sources.push({ school:header[0], grade:header[2], code:!common && individual ? code : '', values });
     }
   }
   return sources;
@@ -172,6 +172,7 @@ function readWinterStudentInputs_() {
 function auditWinter2026StudentTimetable() {
   const { ss, roster, sources, norm } = readWinterStudentInputs_();
   const { groups } = winterRead_(ss);
+  const individual = new Set(sources.filter(source=>source.code).map(source=>source.code));
   const assigned = new Map();
   for (const group of groups) {
     const key = row => [group.school, row, group.slot].join('|');
@@ -195,7 +196,7 @@ function auditWinter2026StudentTimetable() {
     let date = '';
     let unidentified = 0;
     for (const [index, row] of values.entries()) {
-      const day = winterDate_(row[0]);
+      const day = winterStudentOutputDate_(row[0]);
       if (day) date = day.replaceAll('/', '-');
       if (!date) continue;
       for (const [slot, time] of WINTER_SLOTS.entries()) {
@@ -205,7 +206,8 @@ function auditWinter2026StudentTimetable() {
         if (!label || !subject) continue;
         const student = byName.get(label[1] + '|' + label[2]);
         if (!student) { unidentified++; continue; }
-        if (student.masterNonParticipant !== '') continue;
+        if (student.masterNonParticipant !== '' ||
+            WINTER_EXTRA_INDIVIDUAL_DATES.includes(date) && !individual.has(student.code)) continue;
         existing.push({
           code:student.code, name:student.name, school, date, time, subject,
           teacher:assigned.get([school, index + 1, slot].join('|')) || row[column + 2]
@@ -214,7 +216,7 @@ function auditWinter2026StudentTimetable() {
     }
 
     const result = planSeasonStudentTimetable(roster.filter(student => student.masterNonParticipant === ''), sources, {
-      school, start:'2026-12-20', end:'2027-01-04', extraIndividualDates:['2027-01-05'],
+      school, start:'2026-12-20', end:'2027-01-04', extraIndividualDates:WINTER_EXTRA_INDIVIDUAL_DATES,
       closedDates:[school === '神領' ? '2026-12-20' : '2027-01-04']
     });
     const changes = compareSeasonStudentTimetable(existing, result.lessons);
@@ -231,6 +233,73 @@ function auditWinter2026StudentTimetable() {
   }
   console.log(JSON.stringify(results));
   return results;
+}
+
+// 公式の生徒マスターを読めるアカウントで、編集トリガーを一度だけ設定する。
+function installWinterStudentNameAutofill() {
+  const ss = SpreadsheetApp.openById(WINTER_DIRECT_ID);
+  const names = winterStudentNames_();
+  for (const sheet of ss.getSheets()) {
+    if (!winterStudentNameTemplate_(sheet)) continue;
+    const code = winterStudentNameCode_(sheet.getRange('G3').getDisplayValue());
+    if (names.has(code)) winterWriteStudentName_(sheet, names.get(code));
+  }
+  const handler = 'winterStudentNameEdited';
+  if (!ScriptApp.getProjectTriggers().some(trigger =>
+    trigger.getHandlerFunction() === handler && trigger.getTriggerSourceId() === ss.getId())) {
+    ScriptApp.newTrigger(handler).forSpreadsheet(ss).onEdit().create();
+  }
+}
+
+function winterStudentNameEdited(e) {
+  if (e?.source?.getId() !== WINTER_DIRECT_ID || !e.range) return;
+  const range = e.range;
+  if (range.getRow() > 3 || range.getLastRow() < 3 ||
+      range.getColumn() > 8 || range.getLastColumn() < 7) return;
+  const sheet = range.getSheet();
+  if (!winterStudentNameTemplate_(sheet)) return;
+  const code = winterStudentNameCode_(sheet.getRange('G3').getDisplayValue());
+  const name = code ? winterStudentNames_().get(code) || '' : '';
+  winterWriteStudentName_(sheet, name);
+  if (code && !name) e.source.toast('G3の生徒番号が生徒マスターにありません。', '生徒氏名');
+}
+
+function winterStudentNameTemplate_(sheet) {
+  if (sheet.getMaxColumns() < 8 || sheet.getMaxRows() < 4) return false;
+  const labels = sheet.getRange('A3:H3').getDisplayValues()[0];
+  return labels[0].trim() === '校名' && labels[2].trim() === '学年' && labels[5].trim() === 'コード';
+}
+
+function winterStudentNameCode_(value) {
+  return String(value ?? '').normalize('NFKC').trim();
+}
+
+function winterStudentNames_() {
+  const masterId = PropertiesService.getScriptProperties().getProperty('SEASON_STUDENT_MASTER_ID');
+  if (!masterId) throw new Error('SEASON_STUDENT_MASTER_ID に生徒マスターの ID を設定してください。');
+  const sheet = SpreadsheetApp.openById(masterId).getSheetByName('☆マスタ');
+  if (!sheet || sheet.getRange('E1').getDisplayValue().trim() !== '生徒氏名') {
+    throw new Error('生徒マスタ「☆マスタ」の氏名列を確認してください。');
+  }
+  const length = sheet.getLastRow()-1;
+  const codes = sheet.getRange(2,1,length,1).getDisplayValues();
+  const names = sheet.getRange(2,5,length,1).getDisplayValues();
+  const byCode = new Map();
+  for (const [index, row] of codes.entries()) {
+    const code = winterStudentNameCode_(row[0]);
+    const name = names[index][0].trim();
+    if (!/^\d+$/.test(code) || !name) continue;
+    if (byCode.has(code) && byCode.get(code)!==name) throw new Error('生徒マスタに異なる氏名の同じ生徒番号があります。');
+    byCode.set(code,name);
+  }
+  return byCode;
+}
+
+function winterWriteStudentName_(sheet, name) {
+  const cell = sheet.getRange('F4');
+  if (cell.getDisplayValue() === name) return;
+  if (name) cell.setValue(name.startsWith('=') ? "'" + name : name);
+  else cell.clearContent();
 }
 // Build changes for verified student cells. Slots represent writable pairs in the existing layout.
 function placeSeasonStudentChanges_(changes, slots, replace, layouts = []) {
@@ -333,9 +402,18 @@ function winterExpandedFormula_(formula, sheetId, expansions) {
     (_,a,first,b,last) => a+winterExpandedRow_(sheetId,Number(first),expansions)+':'+b+winterExpandedRow_(sheetId,Number(last),expansions));
 }
 
+const WINTER_EARLY_INDIVIDUAL_DATES = ['2026-12-15','2026-12-16','2026-12-17','2026-12-18','2026-12-19'];
+const WINTER_EXTRA_INDIVIDUAL_DATES = [...WINTER_EARLY_INDIVIDUAL_DATES,'2027-01-05'];
+
+function winterStudentOutputDate_(label) {
+  const match = String(label ?? '').normalize('NFKC').match(/^12\/(1[5-9])(?:\s|\(|$)/);
+  return match ? '2026/12/' + match[1] : winterDate_(label);
+}
+
 function winterOpenSlotIndexes_(school, date) {
   if (date === '2026-12-20' && school === '神領' || date === '2027-01-04' && school === '大手町') return [];
   if (date === '2026-12-21' || school === '大手町' && date === '2027-01-05') return [3,4,5];
+  if (WINTER_EARLY_INDIVIDUAL_DATES.includes(date)) return [0,1,2,3,4,5];
   if (date >= '2026-12-20' && date <= '2026-12-28' || date === '2027-01-04' || date === '2027-01-05') return [0,1,2,3,4,5];
   return [];
 }
@@ -345,7 +423,7 @@ function winterExpansionLayouts_(school, sheetId, values, formulas, ranges, grou
   const layouts = [];
   const days = [];
   for (let i=1;i<values.length;i++) {
-    const next = winterDate_(values[i][0]);
+    const next = winterStudentOutputDate_(values[i][0]);
     if (next) days.push({date:next.replaceAll('/','-'), start:i+1});
   }
   const existingDates = new Set(days.map(day => day.date));
@@ -445,7 +523,7 @@ function readWinterStudentChanges_(mode, selection) {
     const gradeByCode = new Map(eligible.map(student => [student.code, student.grade]));
     const closedDates = [school === '神領' ? '2026-12-20' : '2027-01-04'];
     const plan = planSeasonStudentTimetable(activeRoster, sources, {
-      school, start:'2026-12-20', end:'2027-01-04', extraIndividualDates:['2027-01-05'], closedDates
+      school, start:'2026-12-20', end:'2027-01-04', extraIndividualDates:WINTER_EXTRA_INDIVIDUAL_DATES, closedDates
     });
     for (const lesson of plan.lessons) proposed.push({...lesson, grade:gradeByCode.get(lesson.code)});
     for (const issue of plan.errors) warnings.push(school + ' ' + issue.code + ' ' + issue.reason);
@@ -454,7 +532,7 @@ function readWinterStudentChanges_(mode, selection) {
     let date = '';
     let insideDay = false;
     for (const [index,row] of values.entries()) {
-      const next = winterDate_(row[0]);
+      const next = winterStudentOutputDate_(row[0]);
       if (next) {
         date = next.replaceAll('/', '-');
         insideDay = true;
@@ -463,9 +541,24 @@ function readWinterStudentChanges_(mode, selection) {
       dates[index] = date;
       lessonRows[index] = insideDay;
     }
+    // The lecturer transfer serves the regular winter dates. Read the early merged
+    // teacher cells here for the individual student changes.
+    for (const merge of mergeRanges) {
+      const earlyDate = dates[merge.row-1];
+      const slot = (merge.column-5)/4;
+      if (!WINTER_EARLY_INDIVIDUAL_DATES.includes(earlyDate) || dates[merge.row]!==earlyDate ||
+          !lessonRows[merge.row-1] || !lessonRows[merge.row] ||
+          merge.rows!==2 || merge.columns!==1 || !Number.isInteger(slot) || slot<0 || slot>=WINTER_SLOTS.length ||
+          byRow.has(merge.row+'|'+slot)) continue;
+      const group = {school,date:earlyDate.replaceAll('-','/'),slot,row:merge.row,col:merge.column,
+        existing:values[merge.row-1][merge.column-1],formula:formulas[merge.row-1][merge.column-1]};
+      groups.push(group);
+      byRow.set(merge.row+'|'+slot, group);
+      byRow.set((merge.row+1)+'|'+slot, group);
+    }
     for (const [index, row] of values.entries()) {
       date = dates[index];
-      if (!date || date < '2026-12-20' || date > '2027-01-05' || closedDates.includes(date)) continue;
+      if (!date || date < WINTER_EARLY_INDIVIDUAL_DATES[0] || date > '2027-01-05' || closedDates.includes(date)) continue;
       for (const [slotIndex, time] of WINTER_SLOTS.entries()) {
         const column = 3 + 4 * slotIndex;
         const group = byRow.get((index + 1) + '|' + slotIndex);
@@ -496,7 +589,7 @@ function readWinterStudentChanges_(mode, selection) {
           retained.add(student.code);
           continue;
         }
-        if (date === '2027-01-05' && !individual.has(student.code)) continue;
+        if (WINTER_EXTRA_INDIVIDUAL_DATES.includes(date) && !individual.has(student.code)) continue;
         if (mode === 'create' || managed.has(student.code)) current.push({...slot, code:student.code, name:student.name});
 
       }
