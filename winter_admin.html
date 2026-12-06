@@ -150,6 +150,8 @@ input[type=file]{font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radi
 .studentTimetable{margin:12px 0;padding:16px;border:2px solid #2563eb}
 .studentTimetableAction{display:block;width:100%;min-height:64px;margin-top:10px;padding:14px;border-radius:12px;font-size:clamp(18px,3vw,26px);font-weight:800;color:#fff}
 #studentTimetableUpdate{background:#a84411}
+#studentTimetableTeacher{background:#17634a}
+.teacherTimetableOptions{display:flex;flex-wrap:wrap;gap:8px 20px;margin:8px 0 12px}
 #studentTimetableStatus.error{color:#991b1b}
 </style>
 </head>
@@ -181,7 +183,7 @@ input[type=file]{font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radi
   </div>
 
   <section class="card noPrint studentTimetable">
-    <label for="studentTimetableSchool">対象校舎</label>
+    <label for="studentTimetableSchool">生徒時間割の対象校舎</label>
     <select id="studentTimetableSchool">
       <option value="both">両校</option>
       <option value="神領">神領校</option>
@@ -191,6 +193,12 @@ input[type=file]{font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radi
     <p id="studentTimetableCreateHelp">選択校舎の生徒時間割を作成し、講師担当欄を空欄にします。</p>
     <button id="studentTimetableUpdate" aria-describedby="studentTimetableUpdateHelp" class="studentTimetableAction" type="button">② 生徒時間割の変更を反映する</button>
     <p id="studentTimetableUpdateHelp">変更のある授業だけを更新し、既存の講師担当を保持します。</p>
+    <button id="studentTimetableTeacher" aria-describedby="studentTimetableTeacherHelp" class="studentTimetableAction" type="button">③ 講師を反映する（両校）</button>
+    <p id="studentTimetableTeacherHelp">両校の出勤可能日を集計し、講師担当の確認画面を開きます。</p>
+    <div class="teacherTimetableOptions">
+      <label><input id="includeConditionalTop" type="checkbox" checked> △も仮入力する</label>
+      <label><input id="overwriteTeachersTop" type="checkbox" checked> 最新回答で担当欄を更新（なし・未回答は解除）</label>
+    </div>
     <p id="studentTimetableStatus" role="status" hidden></p>
   </section>
   <div class="row tabs noPrint">
@@ -1518,11 +1526,26 @@ async function downloadScheduleCsv(){
     msg(id,'出勤可能日CSVを出力しました。',true);
   }catch(e){msg(id,'CSV出力できません。\n'+(e.message||String(e)),false);}
 }
-async function bulkWriteSchedule(){
-  if(!canLeaveAdminEdits())return;
-  const id=tab==='status'?'statusMsg':'teachersMsg';
+let teacherTransferBusy=false;
+async function bulkWriteSchedule(event){
+  if(teacherTransferBusy||activeStudentTimetableAction!==null||!canLeaveAdminEdits())return;
+  const top=event?.currentTarget?.id==='studentTimetableTeacher';
+  const fromStatus=tab==='status';
+  const id=fromStatus?'statusMsg':'teachersMsg';
+  const report=(message,ok)=>{
+    if(!top){msg(id,message,ok);return;}
+    const status=$('studentTimetableStatus');
+    status.hidden=false;
+    status.classList.toggle('error',!ok);
+    status.textContent=message;
+  };
+  const conditional=$(top?'includeConditionalTop':fromStatus?'includeConditionalStatus':'includeConditionalTeachers')?.checked===true;
+  const overwrite=$(top?'overwriteTeachersTop':fromStatus?'overwriteStatus':'overwriteTeachers')?.checked===true;
+  teacherTransferBusy=true;
+  if(top)setStudentTimetableBusy('teacher');
+  let submitted=false;
   try{
-    msg(id,'両校舎の有効講師データを集計中...',true);
+    report('両校舎の有効講師データを集計中…',true);
     const active=await rest('teachers?select=code,name&active=eq.true');
     const names=new Map(active.map(r=>[String(r.code),String(r.name||'').trim()]));
     const entries=[];
@@ -1534,19 +1557,26 @@ async function bulkWriteSchedule(){
       if(offset>=15000)throw new Error('データ件数が上限を超えています。');
     }
     const roster=active.map(r=>({code:String(r.code),name:String(r.name||'').trim()}));
-    if(!roster.length){msg(id,'有効講師の一覧が取得できません。',false);return;}
+    if(!roster.length){report('有効講師の一覧が取得できません。',false);return;}
     const payload=JSON.stringify({version:'STEP_WINTER_2026_V1',entries,roster});
-    const conditional=$((tab==='status')?'includeConditionalStatus':'includeConditionalTeachers')?.checked===true;
-    const overwrite=$((tab==='status')?'overwriteStatus':'overwriteTeachers')?.checked===true;
     const form=document.createElement('form');
     form.method='POST';form.action=WINTER_TIMETABLE_TRANSFER_URL;form.target='_self';
     for(const [name,value] of Object.entries({payload,conditional:conditional?'1':'0',overwrite:overwrite?'1':'0'})){
       const field=document.createElement('input');field.type='hidden';field.name=name;field.value=value;form.append(field);
     }
     document.body.append(form);
-    msg(id,'直接転記の確認画面を開きます。',true);
-    form.submit();
-  }catch(e){msg(id,'転記データを作成できません。\n'+(e.message||String(e)),false);}
+    report('講師担当の確認画面を読み込み中…',true);
+    try{
+      form.submit();
+      submitted=true;
+    }finally{form.remove();}
+  }catch(e){report('転記データを作成できません。\n'+(e.message||String(e)),false);}
+  finally{
+    if(!submitted){
+      teacherTransferBusy=false;
+      if(top)setStudentTimetableBusy(null);
+    }
+  }
 }
 function setImportBusy(isBusy, text){
   const b1 = $('syncTeachersFromSheet');
@@ -1810,11 +1840,14 @@ function setStudentTimetableBusy(action){
   activeStudentTimetableAction=action;
   $('studentTimetableCreate').disabled=action==='create';
   $('studentTimetableUpdate').disabled=action==='update';
+  $('studentTimetableTeacher').disabled=action==='teacher';
   $('studentTimetableSchool').disabled=action!==null;
+  $('includeConditionalTop').disabled=action==='teacher';
+  $('overwriteTeachersTop').disabled=action==='teacher';
 }
 
 function openStudentTimetablePreview(studentAction){
-  if(activeStudentTimetableAction!==null)return;
+  if(activeStudentTimetableAction!==null||teacherTransferBusy)return;
   const status=$('studentTimetableStatus');
   status.hidden=false;
   status.classList.remove('error');
@@ -1847,7 +1880,9 @@ function openStudentTimetablePreview(studentAction){
 
 $('studentTimetableCreate').addEventListener('click',()=>openStudentTimetablePreview('create'));
 $('studentTimetableUpdate').addEventListener('click',()=>openStudentTimetablePreview('update'));
+$('studentTimetableTeacher').addEventListener('click',bulkWriteSchedule);
 window.addEventListener('pageshow',()=>{
+  teacherTransferBusy=false;
   setStudentTimetableBusy(null);
   $('studentTimetableStatus').hidden=true;
 });
