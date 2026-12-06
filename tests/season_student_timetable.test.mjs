@@ -152,3 +152,36 @@ test('backs up the destination and writes only student cell values in one batch'
   assert.throws(() => context.winterStudentApply(nonce), /プレビューし直してください/);
   assert.deepEqual(calls, ['released']);
 });
+
+test('creates capacity for a compact day and for a requested day missing from the output tab', () => {
+  const values = [
+    ['日付'], ['12/20（日）'], ['授業 0'], ['12/21（月）', '月', '授業予定なし'],
+    ['授業 0'], ['12/22（火）'], [], [], ['授業 0']
+  ];
+  const formulas = values.map(value => value[0] === '授業 0' ? ['=COUNTA(P4:P5)', '=COUNTA(Q4:Q5)'] : []);
+  context.winterDate_ = value => ({
+    '12/20（日）':'2026/12/20', '12/21（月）':'2026/12/21', '12/22（火）':'2026/12/22'
+  })[value] || '';
+  const school = '大手町';
+  const times = ['13:00','14:20','15:45','17:10','18:35','20:00'];
+  const groups = [{school, date:'2026/12/22', slot:3, row:6}];
+  const slots = [{row:6, time:'17:10', label:'テスト', subject:'英語', editable:true}];
+  const layouts = context.winterExpansionLayouts_(school,1,values,formulas,[{row:4,rows:2,column:17}],
+    groups,slots,times,['2027-01-04','2027-01-05'],9);
+  const compact = layouts.find(layout => layout.date === '2026-12-21');
+  const missing = layouts.find(layout => layout.date === '2027-01-05');
+  assert.equal(compact.at, 6);
+  assert.equal(compact.relocateSummary, 5);
+  assert.equal(compact.clearPlaceholder, 4);
+  assert.equal(compact.addSummary, true);
+  assert.equal(missing.at, 10);
+  assert.equal(missing.newDay, true);
+  assert.equal(missing.addSummary, true);
+  assert.equal(layouts.some(layout => layout.date === '2027-01-04'), false);
+  const changes = [compact, missing].map(({date}) => ({type:'add',
+    after:{school,date,time:'17:10',name:'テスト',grade:'中１',subject:'英語'}}));
+  const plan = place(changes,[],false,layouts);
+  assert.equal(plan.blocked.length, 0);
+  assert.deepEqual(Array.from(plan.expansions,x=>[x.date,x.rowCount]), [['2026-12-21',2],['2027-01-05',2]]);
+  assert.equal(context.winterExpandedRow_(1,6,plan.expansions),9);
+});

@@ -88,7 +88,7 @@ function winterStudentParticipation_(student, individual, rules) {
 
 // Original row coordinates remain stable throughout planning; every insert is two rows or a multiple.
 function winterExpandedRow_(sheetId, row, expansions) {
-  return row + expansions.filter(x => x.sheetId === sheetId && x.at <= row).reduce((n,x) => n+x.rowCount,0);
+  return row + expansions.filter(x => x.sheetId === sheetId && x.at <= row).reduce((n,x) => n+x.rowCount+(x.addSummary ? 1 : 0),0);
 }
 
 function winterExpandedFormula_(formula, sheetId, expansions) {
@@ -106,26 +106,35 @@ function winterOpenSlotIndexes_(school, date) {
 }
 
 // Find an insertion boundary inside each existing date block without splitting any merged cell.
-function winterExpansionLayouts_(school, sheetId, values, formulas, ranges, groups, slots, times) {
+function winterExpansionLayouts_(school, sheetId, values, formulas, ranges, groups, slots, times, requestedDates = [], maxRows = values.length) {
   const layouts = [];
   const days = [];
   for (let i=1;i<values.length;i++) {
     const next = winterDate_(values[i][0]);
     if (next) days.push({date:next.replaceAll('/','-'), start:i+1});
   }
-  for (let i=0;i<days.length;i++) {
-    const {date,start} = days[i];
-    const end = (days[i+1]?.start || values.length+1)-1;
+  const existingDates = new Set(days.map(day => day.date));
+  const missingDates = [...new Set(requestedDates)].filter(date => !existingDates.has(date)).sort();
+  const allDays = days.map(({date,start},i) => ({date,start,end:(days[i+1]?.start || values.length+1)-1}));
+  for (const date of missingDates) {
+    const next = days.find(day => day.date > date);
+    const at = next?.start || values.length+1;
+    allDays.push({date,start:at,end:at,newDay:true});
+  }
+  const cutsMerge = at => ranges.some(r => r.row<at && r.row+r.rows>at);
+  for (const {date,start,end,newDay} of allDays) {
     const indexes = winterOpenSlotIndexes_(school,date);
-    if (!indexes.length || end <= start) continue;
+    if (!indexes.length) continue;
     const summary = values.findIndex((row,j) => j>=start && j<end && (/^本日の授業数/.test(row[0]) || formulas[j][0]))+1;
-    let at = summary || end;
-    while (at>start && ranges.some(r => r.row<at && r.row+r.rows>at)) at--;
-    if (at<=start) {
-      at = summary || end;
-      while (at<=end && ranges.some(r => r.row<at && r.row+r.rows>at)) at++;
-    }
-    if (at<=start || at>end) continue;
+    let at = newDay ? start : summary || end;
+    while (!newDay && at>start && cutsMerge(at)) at--;
+    // A compact day can have a teacher merge that spans its two rows, including the
+    // summary row. Append at the date boundary and relocate the compact summary.
+    const compactSummary = summary === start+1 && formulas[summary-1][0] &&
+      !ranges.some(r => r.column <= 2 && r.row <= summary && r.row+r.rows > summary);
+    const relocateSummary = !newDay && at<=start && compactSummary ? summary : 0;
+    if (relocateSummary) at = end+1;
+    if (cutsMerge(at) || (!newDay && !relocateSummary && (at<=start || at>end))) continue;
     const templates = [];
     for (let k=0;k<times.length;k++) {
       const candidates = groups.filter(g => g.school===school && g.slot===k &&
@@ -137,7 +146,10 @@ function winterExpansionLayouts_(school, sheetId, values, formulas, ranges, grou
     }
     const available = indexes.filter(k => templates.some(t => t.slot===k && t.pair));
     if (!available.length) continue;
-    layouts.push({school,sheetId,date,at,slotIndexes:available,times:available.map(k=>times[k]),templates});
+    layouts.push({school,sheetId,date,at,slotIndexes:available,times:available.map(k=>times[k]),templates,
+      maxRows,newDay:Boolean(newDay),relocateSummary,addSummary:Boolean(newDay || relocateSummary),
+      summaryFormulas:relocateSummary ? formulas[relocateSummary-1].slice(0,2) : [],
+      clearPlaceholder:!newDay && values[start-1][2] === '授業予定なし' && !formulas[start-1][2] ? start : 0});
   }
   return layouts;
 }
@@ -250,7 +262,7 @@ function readWinterStudentChanges_(mode, selection) {
         }
       }
     }
-    layouts.push(...winterExpansionLayouts_(school,sheet.getSheetId(),values,formulas,mergeRanges,groups,slots.filter(s=>s.school===school),WINTER_SLOTS));
+    layouts.push(...winterExpansionLayouts_(school,sheet.getSheetId(),values,formulas,mergeRanges,groups,slots.filter(s=>s.school===school),WINTER_SLOTS,plan.lessons.map(l=>l.date),sheet.getMaxRows()));
     for (let r=0;r<formulas.length;r++) for (let c=0;c<formulas[r].length;c++) if (formulas[r][c]) formulaCells.push({sheetId:sheet.getSheetId(),row:r+1,column:c+1,formula:formulas[r][c]});
     outputSignature.push([school, values, formulas, [...merged]]);
   }
@@ -319,7 +331,7 @@ function winterStudentPreview_(params) {
     'main{max-width:1050px;margin:auto}table{border-collapse:collapse;width:100%}td,th{padding:8px;border-bottom:1px solid #cbd5e1;text-align:left}' +
     'strong{color:#9a3412}button{font:inherit;background:#1d4ed8;color:white;border:0;border-radius:6px;padding:12px 18px}#status{font-weight:700;white-space:pre-wrap}</style>' +
     '<main><h1>' + subtitle + '</h1><p>' + esc(plan.schools.join('・')) + '　' + plan.summary.students + '名／' + plan.summary.lessons + 'コマ</p>' +
-    '<p>' + text + '</p><p>追加する時間割行：' + plan.expansions.reduce((n,x)=>n+x.rowCount,0) + '行（担当欄は2行結合）</p><p role="status" id="status">' + status + '</p>' +
+    '<p>' + text + '</p><p>追加する時間割行：' + plan.expansions.reduce((n,x)=>n+x.rowCount+(x.addSummary ? 1 : 0),0) + '行（担当欄は2行結合）</p><p role="status" id="status">' + status + '</p>' +
     (warnings.length ? '<ul><li>' + warnings.map(esc).join('</li><li>') + '</li></ul>' : '') +
     (rows ? '<table><thead><tr><th>変更</th><th>変更前</th><th>変更後</th><th>講師担当</th></tr></thead><tbody>' + rows + '</tbody></table>' : '') +
     (canApply ? '<p><button type="button">' + (mode === 'create' ? 'バックアップして新規作成する' : '変更を反映する') + '</button></p>' : '') +
@@ -358,13 +370,53 @@ function winterStudentApply(nonce) {
       }
     });
     const expansions = plan.expansions || [];
-    const insertedStart = x => winterExpandedRow_(x.sheetId,x.at,expansions)-x.rowCount;
-    for (const x of [...expansions].sort((a,b)=>a.sheetId-b.sheetId || b.at-a.at)) {
-      requests.push({insertDimension:{range:{sheetId:x.sheetId,dimension:'ROWS',startIndex:x.at-1,endIndex:x.at-1+x.rowCount},inheritFromBefore:true}});
+    const addedRows = x => x.rowCount+(x.addSummary ? 1 : 0);
+    const insertedStart = x => x.at + expansions.filter(other => other.sheetId===x.sheetId &&
+      (other.at<x.at || (other.at===x.at && other.date<x.date))).reduce((n,other)=>n+addedRows(other),0);
+    const availableRows = new Map(expansions.map(x=>[x.sheetId,x.maxRows]));
+    for (const x of [...expansions].sort((a,b)=>a.sheetId-b.sheetId || b.at-a.at || b.date.localeCompare(a.date))) {
+      const maxRows = availableRows.get(x.sheetId);
+      const endIndex = x.at-1+addedRows(x);
+      if (x.at === maxRows+1) {
+        requests.push({appendDimension:{sheetId:x.sheetId,dimension:'ROWS',length:addedRows(x)}});
+        availableRows.set(x.sheetId,endIndex);
+        continue;
+      }
+      const padding = Math.max(0,endIndex-maxRows);
+      if (padding) requests.push({appendDimension:{sheetId:x.sheetId,dimension:'ROWS',length:padding}});
+      requests.push({insertDimension:{range:{sheetId:x.sheetId,dimension:'ROWS',startIndex:x.at-1,endIndex},inheritFromBefore:true}});
+      availableRows.set(x.sheetId,maxRows+padding+addedRows(x));
     }
     const grid = (sheetId,row,rows,col,cols) => ({sheetId,startRowIndex:row-1,endRowIndex:row-1+rows,startColumnIndex:col-1,endColumnIndex:col-1+cols});
     for (const x of expansions) {
       const first = insertedStart(x);
+      if (x.clearPlaceholder) requests.push(update(x.sheetId,winterExpandedRow_(x.sheetId,x.clearPlaceholder,expansions),3,''));
+      if (x.newDay) {
+        const d = new Date(x.date+'T00:00:00Z');
+        const weekday = '日月火水木金土'[d.getUTCDay()];
+        requests.push(update(x.sheetId,first,1,(d.getUTCMonth()+1)+'/'+d.getUTCDate()+'（'+weekday+'）'),
+          update(x.sheetId,first,2,weekday));
+      }
+      if (x.addSummary) {
+        if (x.relocateSummary) {
+          const oldSummary = winterExpandedRow_(x.sheetId,x.relocateSummary,expansions);
+          requests.push(update(x.sheetId,oldSummary,1,''),update(x.sheetId,oldSummary,2,''));
+        }
+        const summary = first+x.rowCount;
+        const count = (base, condition) => x.slotIndexes.map(k => {
+          const col = String.fromCharCode(base+k*4);
+          return 'COUNTIF('+col+first+':'+col+(summary-1)+',"'+condition+'")';
+        }).join('+');
+        const formula = (index, fallback) => {
+          const original = x.summaryFormulas[index];
+          if (!original) return fallback;
+          const oldRow = winterExpandedRow_(x.sheetId,x.relocateSummary,expansions);
+          return winterExpandedFormula_(original,x.sheetId,expansions)
+            .replace(/(:\$?[A-Z]{1,2}\$?)(\d+)/g, (match,col,row) => Number(row)===oldRow ? col+(summary-1) : match);
+        };
+        requests.push(update(x.sheetId,summary,1,formula(0,'="授業 "&('+count(68,'?*')+')'),true),
+          update(x.sheetId,summary,2,formula(1,'="先生 "&('+count(69,'?*')+')'),true));
+      }
       for (const template of x.templates) {
         const col = 3 + template.slot*4;
         const donor = winterExpandedRow_(x.sheetId,template.row,expansions);
@@ -387,6 +439,7 @@ function winterStudentApply(nonce) {
     }
     for (const teacher of plan.teacherClears) requests.push(update(teacher.sheetId,winterExpandedRow_(teacher.sheetId,teacher.row,expansions),teacher.column,''));
     for (const cell of plan.formulaCells || []) {
+      if (expansions.some(x=>x.sheetId===cell.sheetId && x.relocateSummary===cell.row)) continue;
       if (cell.column>2 || !expansions.some(x=>x.sheetId===cell.sheetId)) continue;
       const formula = winterExpandedFormula_(cell.formula,cell.sheetId,expansions);
       if (formula!==cell.formula) requests.push(update(cell.sheetId,winterExpandedRow_(cell.sheetId,cell.row,expansions),cell.column,formula,true));
