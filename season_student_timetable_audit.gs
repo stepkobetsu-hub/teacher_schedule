@@ -37,10 +37,19 @@ function readWinterStudentInputs_() {
 
   const commonNames = new Set(['神領中1','神領中2','神領中3','大手中1','大手中2','大手中3']);
   const common = Object.create(null);
-  const sheets = ss.getSheets().filter(sh => sh.getMaxColumns() >= 8).map(sh => {
-    const name = sh.getName();
+  const sourceNames = ss.getSheets().filter(sheet => {
+    const name = sheet.getName();
+    return !/バックアップ/.test(name) && !Object.values(WINTER_SHEETS).includes(name) &&
+      sheet.getMaxColumns() >= 8;
+  }).map(sheet => sheet.getName());
+  const sourceRanges = sourceNames.map(name => "'" + name.replaceAll("'", "''") + "'!A:H");
+  const data = Sheets.Spreadsheets.Values.batchGet(ss.getId(),{
+    ranges:sourceRanges,valueRenderOption:'FORMATTED_VALUE'
+  }).valueRanges;
+  if (!data || data.length !== sourceNames.length) throw new Error('個別・学年共通の時間割を読み込めませんでした。');
+  const sheets = sourceNames.map((name,index) => {
     if (commonNames.has(norm(name))) common[name] = true;
-    return { name, values:sh.getRange(1, 1, Math.max(4, sh.getLastRow()), 8).getDisplayValues() };
+    return {name,values:data[index].values || []};
   });
   if (Object.keys(common).length !== commonNames.size) throw new Error('学年共通時間割は6シート必要です。');
   const sources = discoverSeasonStudentSources(sheets, common);

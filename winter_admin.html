@@ -149,8 +149,10 @@ input[type=file]{font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radi
 .adminSlotEdit.pending{outline:2px solid #c62828;outline-offset:1px}
 .studentTimetable{margin:12px 0;padding:16px;border:2px solid #2563eb}
 .studentTimetableAction{display:block;width:100%;min-height:64px;margin-top:10px;padding:14px;border-radius:12px;font-size:clamp(18px,3vw,26px);font-weight:800;color:#fff}
-#studentTimetableUpdate{background:#a84411}
-#studentTimetableTeacher{background:#17634a}
+.studentTimetablePair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.studentTimetableAction[data-action="update"]{background:#a84411}
+.studentTimetableAction[data-action="teacher"]{background:#17634a}
+@media(max-width:600px){.studentTimetableAction{font-size:16px;padding:10px;overflow-wrap:anywhere}}
 .teacherTimetableOptions{display:flex;flex-wrap:wrap;gap:8px 20px;margin:8px 0 12px}
 #studentTimetableStatus.error{color:#991b1b}
 </style>
@@ -183,18 +185,21 @@ input[type=file]{font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radi
   </div>
 
   <section class="card noPrint studentTimetable">
-    <label for="studentTimetableSchool">生徒時間割の対象校舎</label>
-    <select id="studentTimetableSchool">
-      <option value="both">両校</option>
-      <option value="神領">神領校</option>
-      <option value="大手町">大手町校</option>
-    </select>
-    <button id="studentTimetableCreate" aria-describedby="studentTimetableCreateHelp" class="studentTimetableAction blue" type="button">① 生徒時間割を新規作成する（講師担当なし）</button>
-    <p id="studentTimetableCreateHelp">選択校舎の生徒時間割を作成し、講師担当欄を空欄にします。</p>
-    <button id="studentTimetableUpdate" aria-describedby="studentTimetableUpdateHelp" class="studentTimetableAction" type="button">② 生徒時間割の変更を反映する</button>
-    <p id="studentTimetableUpdateHelp">変更のある授業だけを更新し、既存の講師担当を保持します。</p>
-    <button id="studentTimetableTeacher" aria-describedby="studentTimetableTeacherHelp" class="studentTimetableAction" type="button">③ 講師を反映する（両校）</button>
-    <p id="studentTimetableTeacherHelp">両校の出勤可能日を集計し、講師担当の確認画面を開きます。</p>
+    <div class="studentTimetablePair">
+      <button id="studentTimetableCreateS" data-action="create" data-school="神領" aria-describedby="studentTimetableCreateHelp" class="studentTimetableAction blue" type="button">① 生徒時間割を新規作成する（神領校）</button>
+      <button id="studentTimetableCreateO" data-action="create" data-school="大手町" aria-describedby="studentTimetableCreateHelp" class="studentTimetableAction blue" type="button">① 生徒時間割を新規作成する（大手町校）</button>
+    </div>
+    <p id="studentTimetableCreateHelp">対象校の生徒時間割を作成し、講師担当欄を空欄にします。</p>
+    <div class="studentTimetablePair">
+      <button id="studentTimetableUpdateS" data-action="update" data-school="神領" aria-describedby="studentTimetableUpdateHelp" class="studentTimetableAction" type="button">② 生徒時間割の変更を反映する（神領校）</button>
+      <button id="studentTimetableUpdateO" data-action="update" data-school="大手町" aria-describedby="studentTimetableUpdateHelp" class="studentTimetableAction" type="button">② 生徒時間割の変更を反映する（大手町校）</button>
+    </div>
+    <p id="studentTimetableUpdateHelp">対象校の差分を反映し、既存の講師担当を保持します。</p>
+    <div class="studentTimetablePair">
+      <button id="studentTimetableTeacherS" data-action="teacher" data-school="神領" aria-describedby="studentTimetableTeacherHelp" class="studentTimetableAction" type="button">③ 講師を反映する（神領校）</button>
+      <button id="studentTimetableTeacherO" data-action="teacher" data-school="大手町" aria-describedby="studentTimetableTeacherHelp" class="studentTimetableAction" type="button">③ 講師を反映する（大手町校）</button>
+    </div>
+    <p id="studentTimetableTeacherHelp">対象校の出勤可能日を集計し、講師担当の確認画面を開きます。</p>
     <div class="teacherTimetableOptions">
       <label><input id="includeConditionalTop" type="checkbox" checked> △も仮入力する</label>
       <label><input id="overwriteTeachersTop" type="checkbox" checked> 最新回答で担当欄を更新（なし・未回答は解除）</label>
@@ -1545,7 +1550,9 @@ async function downloadScheduleCsv(){
 let teacherTransferBusy=false;
 async function bulkWriteSchedule(event){
   if(teacherTransferBusy||activeStudentTimetableAction!==null||!canLeaveAdminEdits())return;
-  const top=event?.currentTarget?.id==='studentTimetableTeacher';
+  const button=event?.currentTarget;
+  const targetSchool=button?.dataset?.school;
+  const top=button?.dataset?.action==='teacher';
   const fromStatus=tab==='status';
   const id=fromStatus?'statusMsg':'teachersMsg';
   const report=(message,ok)=>{
@@ -1558,12 +1565,12 @@ async function bulkWriteSchedule(event){
   const conditional=$(top?'includeConditionalTop':fromStatus?'includeConditionalStatus':'includeConditionalTeachers')?.checked===true;
   const overwrite=$(top?'overwriteTeachersTop':fromStatus?'overwriteStatus':'overwriteTeachers')?.checked===true;
   teacherTransferBusy=true;
-  if(top)setStudentTimetableBusy('teacher');
+  if(top)setStudentTimetableBusy(button);
   let submitted=false;
   try{
     const stepToken=String(getStepStaffAuth()?.systemPortalSessionToken||'').trim();
     if(!stepToken)throw new Error('STEP管理者としてログインしてください。');
-    report('両校舎の有効講師データを集計中…',true);
+    report((top?targetSchool+'校':'両校舎')+'の有効講師データを集計中…',true);
     const active=await rest('teachers?select=code,name&active=eq.true');
     const names=new Map(active.map(r=>[String(r.code),String(r.name||'').trim()]));
     const entries=[];
@@ -1577,9 +1584,10 @@ async function bulkWriteSchedule(event){
     const roster=active.map(r=>({code:String(r.code),name:String(r.name||'').trim()}));
     if(!roster.length){report('有効講師の一覧が取得できません。',false);return;}
     const payload=JSON.stringify({version:'STEP_WINTER_2026_V1',entries,roster});
+    const scope=top?{studentAction:'teacher',school:targetSchool}:{};
     const form=document.createElement('form');
     form.method='POST';form.action=WINTER_TIMETABLE_TRANSFER_URL;form.target='_self';
-    for(const [name,value] of Object.entries({payload,conditional:conditional?'1':'0',overwrite:overwrite?'1':'0',stepToken})){
+    for(const [name,value] of Object.entries({payload,conditional:conditional?'1':'0',overwrite:overwrite?'1':'0',stepToken,...scope})){
       const field=document.createElement('input');field.type='hidden';field.name=name;field.value=value;form.append(field);
     }
     document.body.append(form);
@@ -1853,30 +1861,30 @@ $('adminLogout').onclick=logoutAdmin;
 $('adminReLoginForm').addEventListener('submit',reLoginAdmin);
 startAdmin().catch(e=>showStepLoginRequired(e.message||'認証サーバーに接続できませんでした。'));
 let activeStudentTimetableAction = null;
+const studentTimetableButtons = document.querySelectorAll('.studentTimetableAction');
 
-function setStudentTimetableBusy(action){
-  activeStudentTimetableAction=action;
-  $('studentTimetableCreate').disabled=action==='create';
-  $('studentTimetableUpdate').disabled=action==='update';
-  $('studentTimetableTeacher').disabled=action==='teacher';
-  $('studentTimetableSchool').disabled=action!==null;
-  $('includeConditionalTop').disabled=action==='teacher';
-  $('overwriteTeachersTop').disabled=action==='teacher';
+function setStudentTimetableBusy(button){
+  activeStudentTimetableAction=button;
+  for(const candidate of studentTimetableButtons)candidate.disabled=candidate===button;
+  $('includeConditionalTop').disabled=button?.dataset.action==='teacher';
+  $('overwriteTeachersTop').disabled=button?.dataset.action==='teacher';
 }
 
-function openStudentTimetablePreview(studentAction){
-  if(activeStudentTimetableAction!==null||teacherTransferBusy)return;
+function openStudentTimetablePreview(event){
+  if(activeStudentTimetableAction!==null||teacherTransferBusy||!canLeaveAdminEdits())return;
+  const button=event.currentTarget;
+  const {action:studentAction,school}=button.dataset;
   const status=$('studentTimetableStatus');
   status.hidden=false;
   status.classList.remove('error');
-  setStudentTimetableBusy(studentAction);
+  setStudentTimetableBusy(button);
   try{
     const stepToken=String(getStepStaffAuth()?.systemPortalSessionToken||'').trim();
     if(!stepToken||$('adminApp').classList.contains('hidden'))throw new Error('STEP管理者としてログインしてください。');
     const form=document.createElement('form');
     form.method='POST';
     form.action=WINTER_TIMETABLE_TRANSFER_URL;
-    for(const [name,value] of Object.entries({studentAction,school:$('studentTimetableSchool').value,stepToken})){
+    for(const [name,value] of Object.entries({studentAction,school,stepToken,direct:studentAction==='update'?'1':'0'})){
       const field=document.createElement('input');
       field.type='hidden';
       field.name=name;
@@ -1884,11 +1892,10 @@ function openStudentTimetablePreview(studentAction){
       form.append(field);
     }
     document.body.append(form);
-    status.textContent=studentAction==='create'
+    status.textContent=school+'校：'+(studentAction==='create'
       ? '新規作成の確認画面を読み込み中…'
-      : '変更反映の確認画面を読み込み中…';
-    form.submit();
-    form.remove();
+      : '生徒時間割の変更を反映中…');
+    try{form.submit();}finally{form.remove();}
   }catch(error){
     setStudentTimetableBusy(null);
     status.classList.add('error');
@@ -1896,9 +1903,9 @@ function openStudentTimetablePreview(studentAction){
   }
 }
 
-$('studentTimetableCreate').addEventListener('click',()=>openStudentTimetablePreview('create'));
-$('studentTimetableUpdate').addEventListener('click',()=>openStudentTimetablePreview('update'));
-$('studentTimetableTeacher').addEventListener('click',bulkWriteSchedule);
+for(const button of studentTimetableButtons){
+  button.addEventListener('click',button.dataset.action==='teacher'?bulkWriteSchedule:openStudentTimetablePreview);
+}
 window.addEventListener('pageshow',()=>{
   if(winterAdminSignedOut())showWinterAdminSignedOut();
   teacherTransferBusy=false;
