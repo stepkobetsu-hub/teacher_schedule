@@ -62,7 +62,7 @@ test('only the selected winter timetable button dims, and a second request is pr
   };
   let pageshow;
   vm.runInNewContext(script,{
-    $:id=>elements[id],teacherTransferBusy:false,bulkWriteSchedule:()=>{},
+    $:id=>elements[id],teacherTransferBusy:false,bulkWriteSchedule:()=>{},winterAdminSignedOut:()=>false,
     getStepStaffAuth:()=>({systemPortalSessionToken:'test'}),
     WINTER_TIMETABLE_TRANSFER_URL:'https://example.test/',
     window:{addEventListener(name,handler){ pageshow=handler; }},
@@ -113,9 +113,10 @@ test('winter teacher apply button fills the form width and shows its running sta
   Object.assign(context,{
     winterInput_:()=>({}),winterRead_:()=>({groups:[],warnings:[]}),
     winterDirectPlan_:()=>({changes:[{school:'神領',date:'2026/12/20',slot:0, name:'テスト'}],shortages:[]}),
-    winterDirectSignature_:()=> 'signature',winterDirectHash_:()=> 'hash'
+    winterDirectSignature_:()=> 'signature',winterDirectHash_:()=> 'hash',winterStudentAuth_:()=> 'staff'
   });
-  const html = context.doPost({parameter:{payload:'test'}});
+  const html = context.doPost({parameter:{payload:'test',stepToken:'private-token-for-testing'}});
+  assert.doesNotMatch(html,/private-token-for-testing/);
   assert.match(html,/#apply\{[^}]*width:100%;min-height:60px/);
   assert.match(html,/#apply:disabled\{opacity:\.55/);
   vm.runInContext(html.match(/<script>([\s\S]*)<\/script>/)[1],context);
@@ -139,6 +140,7 @@ test('top teacher button opens the existing transfer preview with its own option
   const context = vm.createContext({
     $:id=>elements[id],tab:'slots',activeStudentTimetableAction:null,
     canLeaveAdminEdits:()=>true,setStudentTimetableBusy:action=>buttonStates.push(action),
+    getStepStaffAuth:()=>({systemPortalSessionToken:'test-token'}),
     WINTER_TIMETABLE_TRANSFER_URL:'https://example.test/',
     rest:async query=>query.startsWith('teachers?')?[{code:'1001',name:'テスト講師'}]:[
       {teacher_code:'1001',date:'2026/12/22',slot_index:0,value:'○',school:'神領'},
@@ -159,5 +161,51 @@ test('top teacher button opens the existing transfer preview with its own option
   assert.equal(submissions[0].conditional,'1');
   assert.equal(submissions[0].overwrite,'0');
   assert.equal(submissions[0].studentAction,undefined);
+  assert.equal(submissions[0].stepToken,'test-token');
   assert.deepEqual(JSON.parse(submissions[0].payload).entries.map(row=>row.school),['神領','大手町']);
+});
+
+test('winter logout opens the login form and prevents automatic common-session sign in', async () => {
+  const html = fs.readFileSync(new URL('../winter_admin.html', import.meta.url), 'utf8');
+  const range = (start,end) => html.slice(html.indexOf(start),html.indexOf(end));
+  const stored = new Map([['stepStaffAppAuth','shared-session']]);
+  const code = {value:'old-id'}, password = {value:'old-password'};
+  let gates = 0;
+  let revoked = 0;
+  const context = vm.createContext({
+    WINTER_ADMIN_SIGNED_OUT_KEY:'winter-signout',
+    localStorage:{getItem:key=>stored.get(key)},
+    setLocalStorageSafely:(key,value)=>stored.set(key,value),
+    migrateLegacyBackup:async()=>{},
+    showStepLoginRequired:()=>{gates++;},
+    getStepStaffAuth:()=>{throw new Error('shared sign-in should be skipped');},
+    canLeaveAdminEdits:()=>true,confirm:()=>true,
+    adminSession:{access_token:'session-token'},SUPABASE_URL:'https://example.test',
+    SUPABASE_KEY:'test',fetch:async()=>{revoked++;},
+    $:id=>id==='adminLoginCode'?code:password,
+    window:{addEventListener(){}}
+  });
+  vm.runInContext(range('function winterAdminSignedOut','async function getAdminToken')+
+    range('async function startAdmin','let msgTimers'),context);
+  await context.logoutAdmin();
+  assert.equal(stored.get('winter-signout'),'1');
+  assert.equal(stored.get('stepStaffAppAuth'),'shared-session');
+  assert.equal(revoked,1);
+  assert.equal(code.value,'');
+  assert.equal(password.value,'');
+  await context.startAdmin();
+  assert.equal(gates,2);
+});
+
+test('unauthenticated winter transfer requests cannot read the spreadsheet', () => {
+  const source = fs.readFileSync(new URL('../winter_2026_timetable_transfer.gs', import.meta.url), 'utf8');
+  const context = vm.createContext({
+    ContentService:{createTextOutput:message=>message},
+    SpreadsheetApp:{openById:()=>{throw new Error('spreadsheet should not open');}},
+    winterStudentAuth_:()=>{throw new Error('invalid session');}
+  });
+  vm.runInContext(source,context);
+  for (const parameter of [{payload:'test'},{studentAction:'update'}]) {
+    assert.match(context.doPost({parameter}),/STEP管理者としてログイン/);
+  }
 });

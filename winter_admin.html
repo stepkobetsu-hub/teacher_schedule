@@ -385,9 +385,9 @@ const ADMIN_SESSION_KEY = 'step_teacher_schedule_admin_session';
 const ADMIN_STEP_BINDING_KEY = 'step_teacher_schedule_admin_step_binding';
 const WINTER_TIMETABLE_TRANSFER_URL = "https://script.google.com/macros/s/AKfycbwDIU8fJYPuZK-9rpP0judLF8i25Plkq2MzGH61v5T2ViEym53vAzKTh5I_G2BaOa-5rQ/exec";
 const STEP_STAFF_AUTH_KEY = 'stepStaffAppAuth';
+const WINTER_ADMIN_SIGNED_OUT_KEY = 'step_winter_admin_signed_out';
 const STEP_STAFF_LOGIN_API = "https://script.google.com/macros/s/AKfycbypkUc0MqZ07E7pZRglNPeRM56WbCcuWaLpRzi9bVFcPklHDxaaLC7GfzG6ozTGCbEX/exec";
 const STEP_REVERIFY_INTERVAL_MS = 5 * 60 * 1000;
-const STEP_REGISTRY_URL = 'https://stepkobetsu-hub.github.io/step-system-registry/';
 let adminSession = null;
 const SCHEDULE_TRANSFER_TARGETS = {
  '神領': {url:'https://docs.google.com/spreadsheets/d/1a20-wWWmTgzXDR7J0cO2VNZUWE9o171GcO-708mLjnA/edit#gid=2026112901'},
@@ -462,7 +462,12 @@ async function refreshAdminSession(){
   return adminSession.access_token;
 }
 
+function winterAdminSignedOut(){
+  try{return localStorage.getItem(WINTER_ADMIN_SIGNED_OUT_KEY)==='1'}catch(e){return false}
+}
+
 async function getAdminToken(){
+  if(winterAdminSignedOut())return null;
   if(!adminSession){
     try{adminSession=JSON.parse(localStorage.getItem(ADMIN_SESSION_KEY)||'null')}catch(e){adminSession=null}
   }
@@ -503,7 +508,7 @@ function showStepLoginRequired(message){
   $('adminLogout').classList.add('hidden');
   $('authGate').classList.remove('hidden');
   const previous=getStepStaffAuth();
-  if(!$('adminLoginCode').value) $('adminLoginCode').value=String(previous?.code||'');
+  if(!winterAdminSignedOut()&&!$('adminLoginCode').value) $('adminLoginCode').value=String(previous?.code||'');
   msg('authMsg',message||'',false);
 }
 
@@ -536,12 +541,14 @@ async function reLoginAdmin(event){
     const data=user.ok?await user.json():null;
     if(data?.app_metadata?.schedule_admin!==true)throw new Error('管理者権限を確認できませんでした。');
     setLocalStorageSafely(STEP_STAFF_AUTH_KEY,JSON.stringify({code,name:out.name||'',permissionLevel:out.permissionLevel,systemPortalSessionToken:out.systemPortalSessionToken,systemPortalExpiresAt:out.systemPortalExpiresAt||'',savedAt:new Date().toISOString()}));
+    removeLocalStorageSafely(WINTER_ADMIN_SIGNED_OUT_KEY);
     $('adminLoginPassword').value='';
     openAdminAfterVerification();
   }catch(e){showStepLoginRequired(e.message||'再ログインできませんでした。');}
   finally{$('adminLoginPassword').value='';button.disabled=false;}
 }
 function openAdminAfterVerification(){
+  if(winterAdminSignedOut()){showStepLoginRequired('ログアウトしました。');return;}
   $('authGate').classList.add('hidden');$('adminApp').classList.remove('hidden');$('adminLogout').classList.remove('hidden');
   loadSlots();
   setTimeout(()=>autoBackup('画面起動時の自動バックアップ'),1800);
@@ -549,6 +556,7 @@ function openAdminAfterVerification(){
 async function startAdmin(){
   // 旧版の大容量localStorageバックアップを先にIndexedDBへ移し、認証用の保存枠を確保します。
   await migrateLegacyBackup();
+  if(winterAdminSignedOut()){showStepLoginRequired('別の講師番号でもログインできます。');return;}
   const staffAuth=getStepStaffAuth();
   const systemPortalSessionToken=String(staffAuth?.systemPortalSessionToken||'').trim();
   if(!systemPortalSessionToken){showStepLoginRequired('STEPスタッフログインが必要です。');return}
@@ -565,16 +573,24 @@ async function startAdmin(){
   openAdminAfterVerification();
 }
 
+function showWinterAdminSignedOut(){
+  $('adminLoginCode').value='';
+  $('adminLoginPassword').value='';
+  showStepLoginRequired('ログアウトしました。別の講師番号でもログインできます。');
+}
+
 async function logoutAdmin(){
-  if(!confirm('この管理者画面からログアウトしますか？'))return;
-  const token=await getAdminToken();
+  if(!canLeaveAdminEdits()||!confirm('この管理者画面からログアウトしますか？'))return;
+  const token=adminSession?.access_token;
+  setLocalStorageSafely(WINTER_ADMIN_SIGNED_OUT_KEY,'1');
+  showWinterAdminSignedOut();
   if(token){
     try{await fetch(SUPABASE_URL+'/auth/v1/logout?scope=local',{method:'POST',headers:{apikey:SUPABASE_KEY,Authorization:'Bearer '+token}})}catch(e){}
   }
-  saveAdminSession(null);
-  clearStepBinding();
-  location.href=STEP_REGISTRY_URL;
 }
+window.addEventListener('storage',event=>{
+  if(event.key===WINTER_ADMIN_SIGNED_OUT_KEY&&event.newValue==='1')showWinterAdminSignedOut();
+});
 
 let msgTimers = {};
 function msg(id,t,ok=true){
@@ -1545,6 +1561,8 @@ async function bulkWriteSchedule(event){
   if(top)setStudentTimetableBusy('teacher');
   let submitted=false;
   try{
+    const stepToken=String(getStepStaffAuth()?.systemPortalSessionToken||'').trim();
+    if(!stepToken)throw new Error('STEP管理者としてログインしてください。');
     report('両校舎の有効講師データを集計中…',true);
     const active=await rest('teachers?select=code,name&active=eq.true');
     const names=new Map(active.map(r=>[String(r.code),String(r.name||'').trim()]));
@@ -1561,7 +1579,7 @@ async function bulkWriteSchedule(event){
     const payload=JSON.stringify({version:'STEP_WINTER_2026_V1',entries,roster});
     const form=document.createElement('form');
     form.method='POST';form.action=WINTER_TIMETABLE_TRANSFER_URL;form.target='_self';
-    for(const [name,value] of Object.entries({payload,conditional:conditional?'1':'0',overwrite:overwrite?'1':'0'})){
+    for(const [name,value] of Object.entries({payload,conditional:conditional?'1':'0',overwrite:overwrite?'1':'0',stepToken})){
       const field=document.createElement('input');field.type='hidden';field.name=name;field.value=value;form.append(field);
     }
     document.body.append(form);
@@ -1882,6 +1900,7 @@ $('studentTimetableCreate').addEventListener('click',()=>openStudentTimetablePre
 $('studentTimetableUpdate').addEventListener('click',()=>openStudentTimetablePreview('update'));
 $('studentTimetableTeacher').addEventListener('click',bulkWriteSchedule);
 window.addEventListener('pageshow',()=>{
+  if(winterAdminSignedOut())showWinterAdminSignedOut();
   teacherTransferBusy=false;
   setStudentTimetableBusy(null);
   $('studentTimetableStatus').hidden=true;
