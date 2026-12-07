@@ -38,9 +38,9 @@ function winterInput_(s){
   if(!map.size&&!roster)throw new Error('有効な出勤可能日がありません。');
   return {map,names,completeRoster:!!roster};
 }
-function winterRead_(ss){
+function winterRead_(ss, schools=Object.keys(WINTER_SHEETS)){
   const groups=[],warnings=[];
-  for(const school of Object.keys(WINTER_SHEETS)){
+  for(const school of schools){
     const sh=ss.getSheetByName(WINTER_SHEETS[school]);
     if(!sh)throw new Error('対象シートがありません：'+WINTER_SHEETS[school]);
     const n=sh.getLastRow();
@@ -71,7 +71,7 @@ function winterRead_(ss){
   }
   return {groups,warnings};
 }
-function winterPlan_(input,groups,allowConditional){
+function winterPlan_(input,groups,allowConditional,school){
   const used=new Map(), counts=new Map(), out=[], shortages=[], kept=groups.filter(g=>g.existing||g.formula).length;
   const key=g=>g.date+'|'+g.slot;
   function reserve(g,code){if(!used.has(key(g)))used.set(key(g),new Set());used.get(key(g)).add(code);counts.set(code,(counts.get(code)||0)+1);}
@@ -80,7 +80,7 @@ function winterPlan_(input,groups,allowConditional){
     for(const [code,name] of input.names){const surname=String(name).trim().split(/[\s　]+/)[0];if(n===winterNorm_(name)||n===winterNorm_(surname))reserve(g,code);}
   }
   const candidate=g=>[...(input.map.get(g.school+'|'+g.date+'|'+g.slot)||new Map()).values()].filter(t=>allowConditional||t.value==='○').filter(t=>!(used.get(key(g))||new Set()).has(t.code));
-  const remaining=groups.filter(g=>!g.existing&&!g.formula).slice().sort((a,b)=>a.date.localeCompare(b.date)||a.slot-b.slot||Number(b.students>0)-Number(a.students>0)||candidate(a).length-candidate(b).length||a.school.localeCompare(b.school)||a.row-b.row);
+  const remaining=groups.filter(g=>(!school||g.school===school)&&!g.existing&&!g.formula).slice().sort((a,b)=>a.date.localeCompare(b.date)||a.slot-b.slot||Number(b.students>0)-Number(a.students>0)||candidate(a).length-candidate(b).length||a.school.localeCompare(b.school)||a.row-b.row);
   for(const g of remaining){
     const pool=candidate(g).sort((a,b)=>(a.value==='○'?0:1)-(b.value==='○'?0:1)||(counts.get(a.code)||0)-(counts.get(b.code)||0)||a.code.localeCompare(b.code));
     if(!pool.length){if(g.students>0)shortages.push(g);continue;}
@@ -98,7 +98,7 @@ function winterTransfer(){
     const useConditional=ui.alert('△の講師も候補にしますか？','「はい」は○を優先し不足時に△も仮入力。「いいえ」は○のみです。',ui.ButtonSet.YES_NO)===ui.Button.YES;
     const read=winterRead_(ss),plan=winterPlan_(input,read.groups,useConditional);
     if(!plan.out.length){ui.alert('転記対象の空欄がありません。既存担当：'+plan.kept+'／不足：'+plan.shortages.length);return;}
-    const totals=Object.keys(WINTER_SHEETS).map(s=>s+'校：'+plan.out.filter(g=>g.school===s).length+'件').join('\n');
+    const totals=(school?[school]:Object.keys(WINTER_SHEETS)).map(s=>s+'校：'+plan.out.filter(g=>g.school===s).length+'件').join('\n');
     const examples=plan.out.slice(0,12).map(g=>g.school+' '+g.date+' '+WINTER_SLOTS[g.slot]+' '+g.name).join('\n');
     if(ui.alert('仮担当の確認',totals+'\n既存担当を保持：'+plan.kept+'件\n未割当：'+plan.shortages.length+'件\n△：'+plan.conditional+'件\n結合未確認のため除外：'+read.warnings.length+'行\n\n入力例（最大12件）\n'+examples+'\n\n生徒のいない時間帯も担当欄に入力します。科目適性は別途確認してください。入力しますか？',ui.ButtonSet.YES_NO)!==ui.Button.YES)return;
     const lock=LockService.getScriptLock();lock.waitLock(20000);
@@ -124,7 +124,7 @@ const WINTER_ADMIN_URL = 'https://stepkobetsu-hub.github.io/teacher_schedule/win
 function winterDirectHash_(s){
   return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8));
 }
-function winterDirectPlan_(input,groups,conditional,overwrite){
+function winterDirectPlan_(input,groups,conditional,overwrite,school){
   const submitted=new Map();
   for(const [k,rows] of input.map){
     const school=k.split('|')[0];
@@ -133,7 +133,7 @@ function winterDirectPlan_(input,groups,conditional,overwrite){
   }
   const originals=new Map(),key=g=>g.school+'|'+g.row+'|'+g.col;
   const eligible=g=>{
-    if(!overwrite||g.formula||!g.existing)return false;
+    if((school&&g.school!==school)||!overwrite||g.formula||!g.existing)return false;
     const n=winterNorm_(g.existing),matches=[];
     for(const [code,name] of input.names){
       const surname=String(name).trim().split(/[\s　]+/)[0];
@@ -145,7 +145,7 @@ function winterDirectPlan_(input,groups,conditional,overwrite){
     if(!eligible(g))return g;
     originals.set(key(g),g);return {...g,existing:''};
   });
-  const p=winterPlan_(input,cleaned,conditional);
+  const p=winterPlan_(input,cleaned,conditional,school);
   const assigned=new Map(p.out.map(g=>[key(g),g]));
   const changes=[];
   for(const g of p.out){
@@ -156,9 +156,9 @@ function winterDirectPlan_(input,groups,conditional,overwrite){
   return {...p,changes,updated:changes.filter(g=>g.oldValue&&g.name).length,cleared:changes.filter(g=>g.oldValue&&!g.name).length,kept:groups.filter(g=>g.existing||g.formula).length-changes.filter(g=>g.oldValue).length};
 }
 function winterDirectSignature_(p){return winterDirectHash_(JSON.stringify(p.changes.map(g=>[g.school,g.date,g.slot,g.row,g.col,g.oldValue,g.name])));}
-function winterDirectPage_(title,message,js){
+function winterDirectPage_(title,message,js,returnLabel="管理者画面へ戻る"){
   const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-  return HtmlService.createHtmlOutput('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base target="_top"><style>body{font:16px system-ui,sans-serif;background:#eef4ff;color:#17324d;margin:0;padding:24px}main{max-width:720px;margin:auto;background:white;border-radius:16px;padding:24px;box-shadow:0 8px 25px #17324d20}h1{font-size:24px}pre{white-space:pre-wrap;font:inherit;line-height:1.7}button,a{display:inline-block;padding:12px 18px;border-radius:8px;font:inherit;font-weight:700}#apply{box-sizing:border-box;width:100%;min-height:60px;border:0;background:#1555bc;color:white;cursor:pointer;font-size:1.2rem}#apply:disabled{opacity:.55;cursor:default}button#apply.done:disabled{opacity:1;background:#166534;color:#fff}button#apply.failed:disabled{opacity:1;background:#b91c1c;color:#fff}#result.done{font-weight:800;color:#166534}#result.failed{font-weight:800;color:#b91c1c}a{color:#1555bc}#result{white-space:pre-wrap}</style></head><body><main><h1>'+esc(title)+'</h1><pre>'+esc(message)+'</pre>'+(js?'<button id="apply" type="button">担当欄へ反映する</button><p id="result" role="status"></p>':'')+'<a href="'+WINTER_ADMIN_URL+'">管理者画面へ戻る</a></main>'+(js?'<script>'+js+'</script>':'')+'</body></html>').setTitle(title);
+  return HtmlService.createHtmlOutput('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base target="_top"><style>body{font:16px system-ui,sans-serif;background:#eef4ff;color:#17324d;margin:0;padding:24px}main{max-width:720px;margin:auto;background:white;border-radius:16px;padding:24px;box-shadow:0 8px 25px #17324d20}h1{font-size:24px}pre{white-space:pre-wrap;font:inherit;line-height:1.7}button,a{display:inline-block;padding:12px 18px;border-radius:8px;font:inherit;font-weight:700}#apply{box-sizing:border-box;width:100%;min-height:60px;border:0;background:#1555bc;color:white;cursor:pointer;font-size:1.2rem}#apply:disabled{opacity:.55;cursor:default}button#apply.done:disabled{opacity:1;background:#166534;color:#fff}button#apply.failed:disabled{opacity:1;background:#b91c1c;color:#fff}#result.done{font-weight:800;color:#166534}#result.failed{font-weight:800;color:#b91c1c}a{color:#1555bc}#result{white-space:pre-wrap}</style></head><body><main><h1>'+esc(title)+'</h1><pre>'+esc(message)+'</pre>'+(js?'<button id="apply" type="button">担当欄へ反映する</button><p id="result" role="status"></p>':'')+'<a href="'+WINTER_ADMIN_URL+'">'+esc(returnLabel)+'</a></main>'+(js?'<script>'+js+'</script>':'')+'</body></html>').setTitle(title);
 }
 function doGet(){return ContentService.createTextOutput('冬休み時間割は管理者画面から操作してください。');}
 function doPost(e){
@@ -167,21 +167,29 @@ function doPost(e){
   try{staff=winterStudentAuth_(token);}
   catch(e){return ContentService.createTextOutput('STEP管理者としてログインし、管理画面から開き直してください。');}
   try{
-    if(e.parameter.studentAction)return winterStudentPreview_(e.parameter);
+    const {studentAction,school:requestedSchool,direct}=e.parameter;
+    if(studentAction==='update'&&direct==='1')return winterStudentQuickApply_(requestedSchool);
+    if(studentAction&&studentAction!=='teacher')return winterStudentPreview_(e.parameter);
+    const school=studentAction==='teacher'?requestedSchool:'';
+    if(studentAction==='teacher'&&!Object.hasOwn(WINTER_SHEETS,school))throw new Error('講師を反映する校舎を選択してください。');
     const raw=String(e&&e.parameter&&e.parameter.payload||'');
     if(!raw||raw.length>1000000)throw new Error('転記データがありません、または大きすぎます。');
     const yes=e.parameter.conditional==='1',overwrite=e.parameter.overwrite==='1';
-    const input=winterInput_(raw),ss=SpreadsheetApp.openById(WINTER_DIRECT_ID),read=winterRead_(ss),plan=winterDirectPlan_(input,read.groups,yes,overwrite);
+    const input=winterInput_(raw),ss=SpreadsheetApp.openById(WINTER_DIRECT_ID),read=winterRead_(ss),plan=winterDirectPlan_(input,read.groups,yes,overwrite,school);
     if(!plan.changes.length)return winterDirectPage_('更新なし','最新の回答と時間割に変更はありません。既存担当：'+plan.kept+'件／未割当：'+plan.shortages.length+'件','');
     const nonce=Utilities.getUuid(),sig=winterDirectSignature_(plan);
-    CacheService.getUserCache().put('winterDirect:'+nonce,JSON.stringify({hash:winterDirectHash_(raw),conditional:yes,overwrite,signature:sig,staff,token}),600);
-    const totals=Object.keys(WINTER_SHEETS).map(s=>s+'校：'+plan.changes.filter(g=>g.school===s).length+'件').join('\n');
+    CacheService.getUserCache().put('winterDirect:'+nonce,JSON.stringify({hash:winterDirectHash_(raw),conditional:yes,overwrite,signature:sig,staff,token,school}),600);
+    const totals=(school?[school]:Object.keys(WINTER_SHEETS)).map(s=>s+'校：'+plan.changes.filter(g=>g.school===s).length+'件').join('\n');
     const examples=plan.changes.slice(0,20).map(g=>g.school+' '+g.date+' '+WINTER_SLOTS[g.slot]+' '+(g.oldValue?g.oldValue+' → ':'')+(g.name||'（空欄）')).join('\n');
     const message=totals+'\n既存担当の書き換え：'+plan.updated+'件\n回答変更による旧担当解除：'+plan.cleared+'件\n既存担当を保持：'+plan.kept+'件\n未割当の授業枠：'+plan.shortages.length+'件\n△：'+plan.conditional+'件\n結合未確認のため除外：'+read.warnings.length+'行\n\n入力例（最大20件）\n'+examples+'\n\n生徒がいない時間帯も入力対象です。科目適性は別途確認してください。';
     const safe=v=>JSON.stringify(v).replace(/</g,'\\u003c').replace(/>/g,'\\u003e').replace(/&/g,'\\u0026');
     const js='const payload='+safe(raw)+',conditional='+JSON.stringify(yes)+',overwrite='+JSON.stringify(overwrite)+',nonce='+safe(nonce)+';const b=document.getElementById("apply"),r=document.getElementById("result");b.onclick=()=>{if(b.disabled)return;b.disabled=true;b.textContent="反映中…";r.textContent="講師担当欄を反映しています。";google.script.run.withSuccessHandler(v=>{r.textContent=v;b.textContent="✓ 処理完了";b.classList.add("done");r.classList.add("done");}).withFailureHandler(e=>{r.textContent="反映できませんでした。"+e.message;b.textContent="管理者画面から再実行してください";b.classList.add("failed");r.classList.add("failed");}).winterDirectApply(payload,conditional,overwrite,nonce);};';
     return winterDirectPage_('冬休み時間割への一括入力確認',message,js);
-  }catch(e){return winterDirectPage_('一括入力できません',String(e.message||e),'');}
+  }catch(e){
+    const quick=e.parameter.studentAction==='update'&&e.parameter.direct==='1';
+    return winterDirectPage_(quick?'変更を反映できません':'一括入力できません',String(e.message||e),'',
+      quick?'閉じて管理画面へ':'管理者画面へ戻る');
+  }
 }
 function winterDirectApply(raw,conditional,overwrite,nonce){
   if(typeof raw!=='string'||raw.length>1000000||typeof conditional!=='boolean'||typeof overwrite!=='boolean'||!/^[-a-f0-9]{36}$/.test(nonce))throw new Error('不正な転記依頼です。');
@@ -192,7 +200,7 @@ function winterDirectApply(raw,conditional,overwrite,nonce){
     const proof=JSON.parse(record);
     if(winterStudentAuth_(proof.token)!==proof.staff)throw new Error('STEP管理者権限を確認できませんでした。');
     if(proof.hash!==winterDirectHash_(raw)||proof.conditional!==conditional||proof.overwrite!==overwrite)throw new Error('確認したデータと一致しません。');
-    const ss=SpreadsheetApp.openById(WINTER_DIRECT_ID),read=winterRead_(ss),again=winterDirectPlan_(winterInput_(raw),read.groups,conditional,overwrite);
+    const ss=SpreadsheetApp.openById(WINTER_DIRECT_ID),read=winterRead_(ss),again=winterDirectPlan_(winterInput_(raw),read.groups,conditional,overwrite,proof.school);
     if(winterDirectSignature_(again)!==proof.signature)throw new Error('確認中に時間割が変更されました。もう一度実行してください。');
     cache.remove(key);
     const written=[];

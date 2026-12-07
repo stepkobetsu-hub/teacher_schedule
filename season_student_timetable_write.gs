@@ -174,7 +174,7 @@ function readWinterStudentChanges_(mode, selection) {
       Object.entries(rules).some(([code, rule]) => !/^\d+$/.test(code) || !['common','existing','excluded'].includes(rule))) {
     throw new Error('生徒時間割の参加区分設定が不正です。');
   }
-  const groups = winterRead_(ss).groups;
+  const groups = winterRead_(ss,schools).groups;
   const slots = [], current = [], proposed = [], warnings = [], notCreated = [], teachers = [], outputSignature = [], layouts = [], formulaCells = [];
   for (const school of schools) {
     const sheet = ss.getSheetByName(WINTER_SHEETS[school]);
@@ -407,108 +407,141 @@ function winterStudentApply(nonce) {
     if (plan.signature !== record.signature || plan.warnings.length || plan.blocked.length) {
       throw new Error('確認後に時間割が変更されました。プレビューし直してください。');
     }
-    const requests = [];
-    const ids = new Set(plan.ss.getSheets().map(sheet => sheet.getSheetId()));
-    const stamp = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyyMMdd_HHmmss');
-    let backupId = 2000000000;
-    for (const school of plan.schools) {
-      while (ids.has(backupId)) backupId++;
-      ids.add(backupId);
-      requests.push({duplicateSheet:{
-        sourceSheetId:plan.ss.getSheetByName(WINTER_SHEETS[school]).getSheetId(),
-        newSheetId:backupId, newSheetName:'生徒時間割バックアップ_' + school + '_' + stamp + '_' + nonce.slice(0,8)
-      }}, {updateSheetProperties:{properties:{sheetId:backupId,hidden:true},fields:'hidden'}});
-    }
-    const update = (sheetId,row,column,value,isFormula=false) => ({
-      updateCells:{
-        start:{sheetId,rowIndex:row - 1,columnIndex:column - 1},
-        rows:[{values:[value ? {userEnteredValue:isFormula?{formulaValue:value}:{stringValue:value}} : {}]}], fields:'userEnteredValue'
-      }
-    });
-    const expansions = plan.expansions || [];
-    const addedRows = x => x.rowCount+(x.addSummary ? 1 : 0);
-    const insertedStart = x => x.at + expansions.filter(other => other.sheetId===x.sheetId &&
-      (other.at<x.at || (other.at===x.at && other.date<x.date))).reduce((n,other)=>n+addedRows(other),0);
-    const availableRows = new Map(expansions.map(x=>[x.sheetId,x.maxRows]));
-    for (const x of [...expansions].sort((a,b)=>a.sheetId-b.sheetId || b.at-a.at || b.date.localeCompare(a.date))) {
-      const maxRows = availableRows.get(x.sheetId);
-      const endIndex = x.at-1+addedRows(x);
-      if (x.at === maxRows+1) {
-        requests.push({appendDimension:{sheetId:x.sheetId,dimension:'ROWS',length:addedRows(x)}});
-        availableRows.set(x.sheetId,endIndex);
-        continue;
-      }
-      const padding = Math.max(0,endIndex-maxRows);
-      if (padding) requests.push({appendDimension:{sheetId:x.sheetId,dimension:'ROWS',length:padding}});
-      requests.push({insertDimension:{range:{sheetId:x.sheetId,dimension:'ROWS',startIndex:x.at-1,endIndex},inheritFromBefore:true}});
-      availableRows.set(x.sheetId,maxRows+padding+addedRows(x));
-    }
-    const grid = (sheetId,row,rows,col,cols) => ({sheetId,startRowIndex:row-1,endRowIndex:row-1+rows,startColumnIndex:col-1,endColumnIndex:col-1+cols});
-    for (const x of expansions) {
-      const first = insertedStart(x);
-      if (x.clearPlaceholder) requests.push(update(x.sheetId,winterExpandedRow_(x.sheetId,x.clearPlaceholder,expansions),3,''));
-      if (x.newDay) {
-        const d = new Date(x.date+'T00:00:00Z');
-        const weekday = '日月火水木金土'[d.getUTCDay()];
-        requests.push(update(x.sheetId,first,1,(d.getUTCMonth()+1)+'/'+d.getUTCDate()+'（'+weekday+'）'),
-          update(x.sheetId,first,2,weekday));
-      }
-      if (x.addSummary) {
-        if (x.relocateSummary) {
-          const oldSummary = winterExpandedRow_(x.sheetId,x.relocateSummary,expansions);
-          requests.push(update(x.sheetId,oldSummary,1,''),update(x.sheetId,oldSummary,2,''));
-        }
-        const summary = first+x.rowCount;
-        const count = (base, condition) => x.slotIndexes.map(k => {
-          const col = String.fromCharCode(base+k*4);
-          return 'COUNTIF('+col+first+':'+col+(summary-1)+',"'+condition+'")';
-        }).join('+');
-        const formula = (index, fallback) => {
-          const original = x.summaryFormulas[index];
-          if (!original) return fallback;
-          const oldRow = winterExpandedRow_(x.sheetId,x.relocateSummary,expansions);
-          return winterExpandedFormula_(original,x.sheetId,expansions)
-            .replace(/(:\$?[A-Z]{1,2}\$?)(\d+)/g, (match,col,row) => Number(row)===oldRow ? col+(summary-1) : match);
-        };
-        requests.push(update(x.sheetId,summary,1,formula(0,'="授業 "&('+count(68,'?*')+')'),true),
-          update(x.sheetId,summary,2,formula(1,'="先生 "&('+count(69,'?*')+')'),true));
-      }
-      for (const template of x.templates) {
-        const col = 3 + template.slot*4;
-        const donor = winterExpandedRow_(x.sheetId,template.row,expansions);
-        for (let offset=0;offset<x.rowCount;offset+=2) {
-          requests.push({copyPaste:{source:grid(x.sheetId,donor,2,col,4),destination:grid(x.sheetId,first+offset,2,col,4),pasteType:'PASTE_FORMAT',pasteOrientation:'NORMAL'}});
-        }
-      }
-      requests.push({unmergeCells:{range:grid(x.sheetId,first,x.rowCount,3,24)}});
-      for (const k of x.slotIndexes) for (let offset=0;offset<x.rowCount;offset+=2) {
-        requests.push({mergeCells:{range:grid(x.sheetId,first+offset,2,5+k*4,1),mergeType:'MERGE_ALL'}});
-      }
-      for (const k of [0,1,2,3,4,5].filter(k=>!x.slotIndexes.includes(k))) {
-        requests.push({repeatCell:{range:grid(x.sheetId,first,x.rowCount,3+k*4,4),cell:{userEnteredFormat:{backgroundColor:{red:0.72,green:0.85,blue:0.98}}},fields:'userEnteredFormat.backgroundColor'}});
-      }
-    }
-    for (const {slot,label,subject} of plan.edits) {
-      const row = slot.insertKey ? insertedStart(expansions.find(x=>x.key===slot.insertKey))+slot.row : winterExpandedRow_(slot.sheetId,slot.row,expansions);
-      if (slot.label !== label) requests.push(update(slot.sheetId,row,slot.column,label));
-      if (slot.subject !== subject) requests.push(update(slot.sheetId,row,slot.column + 1,subject));
-    }
-    for (const teacher of plan.teacherClears) requests.push(update(teacher.sheetId,winterExpandedRow_(teacher.sheetId,teacher.row,expansions),teacher.column,''));
-    for (const cell of plan.formulaCells || []) {
-      if (expansions.some(x=>x.sheetId===cell.sheetId && x.relocateSummary===cell.row)) continue;
-      if (cell.column>2 || !expansions.some(x=>x.sheetId===cell.sheetId)) continue;
-      const formula = winterExpandedFormula_(cell.formula,cell.sheetId,expansions);
-      if (formula!==cell.formula) requests.push(update(cell.sheetId,winterExpandedRow_(cell.sheetId,cell.row,expansions),cell.column,formula,true));
-    }
-    // Backup, row expansion, formulas and cell edits are one atomic Sheets API request.
-    Sheets.Spreadsheets.batchUpdate({requests}, plan.ss.getId());
+    const result = writeWinterStudentChanges_(plan, record.mode, nonce);
     cache.remove(key);
-    const {students,lessons,added,removed,moved,subjects} = plan.summary;
-    return (record.mode === 'create' ? '✓ 時間割作成完了' : '✓ 変更反映完了') + '\n' +
-      students + '名／' + lessons + 'コマ　追加 ' + added + '／削除 ' + removed +
-      '／日時変更 ' + moved + '／科目変更 ' + subjects + '\n' +
-      Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm:ss');
+    return result;
   } finally {
     lock.releaseLock();
   }
+}
+
+
+function winterStudentQuickApply_(school) {
+  if (!Object.hasOwn(WINTER_SHEETS,school)) throw new Error('変更を反映する校舎を選択してください。');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const plan = readWinterStudentChanges_('update',school);
+    const warnings = [...plan.warnings,...plan.blocked.map(({change,reason})=>{
+      const lesson = change.after || change.before;
+      return [lesson.name,lesson.date,lesson.time,reason].join(' ');
+    })];
+    const skipped = plan.notCreated.length
+      ? '\n\n生徒マスタB列により作成対象外：'+plan.notCreated.length+'名\n'+plan.notCreated.join('\n')
+      : '';
+    if (warnings.length) return winterDirectPage_('変更を反映できません',school+'校\n'+warnings.join('\n')+skipped,'','閉じて管理画面へ');
+    if (!plan.edits.length) return winterDirectPage_('更新なし',school+'校の生徒時間割に変更はありません。'+skipped,'','閉じて管理画面へ');
+    const result = writeWinterStudentChanges_(plan,'update',Utilities.getUuid());
+    const reviews = plan.changes.filter(change=>change.teacherReview).map(change=>{
+      const lesson = change.after || change.before;
+      return [lesson.name,lesson.date,lesson.time,lesson.subject].join(' ');
+    });
+    const reviewText = '\n\n講師担当の再確認：'+reviews.length+'件'+(reviews.length?'\n'+reviews.join('\n'):'');
+    return winterDirectPage_('生徒時間割の変更反映',result+reviewText+skipped,'','閉じて管理画面へ');
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function writeWinterStudentChanges_(plan, mode, nonce) {
+  const requests = [];
+  const ids = new Set(plan.ss.getSheets().map(sheet => sheet.getSheetId()));
+  const stamp = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyyMMdd_HHmmss');
+  let backupId = 2000000000;
+  for (const school of plan.schools) {
+    while (ids.has(backupId)) backupId++;
+    ids.add(backupId);
+    requests.push({duplicateSheet:{
+      sourceSheetId:plan.ss.getSheetByName(WINTER_SHEETS[school]).getSheetId(),
+      newSheetId:backupId, newSheetName:'生徒時間割バックアップ_' + school + '_' + stamp + '_' + nonce.slice(0,8)
+    }}, {updateSheetProperties:{properties:{sheetId:backupId,hidden:true},fields:'hidden'}});
+  }
+  const update = (sheetId,row,column,value,isFormula=false) => ({
+    updateCells:{
+      start:{sheetId,rowIndex:row - 1,columnIndex:column - 1},
+      rows:[{values:[value ? {userEnteredValue:isFormula?{formulaValue:value}:{stringValue:value}} : {}]}], fields:'userEnteredValue'
+    }
+  });
+  const expansions = plan.expansions || [];
+  const addedRows = x => x.rowCount+(x.addSummary ? 1 : 0);
+  const insertedStart = x => x.at + expansions.filter(other => other.sheetId===x.sheetId &&
+    (other.at<x.at || (other.at===x.at && other.date<x.date))).reduce((n,other)=>n+addedRows(other),0);
+  const availableRows = new Map(expansions.map(x=>[x.sheetId,x.maxRows]));
+  for (const x of [...expansions].sort((a,b)=>a.sheetId-b.sheetId || b.at-a.at || b.date.localeCompare(a.date))) {
+    const maxRows = availableRows.get(x.sheetId);
+    const endIndex = x.at-1+addedRows(x);
+    if (x.at === maxRows+1) {
+      requests.push({appendDimension:{sheetId:x.sheetId,dimension:'ROWS',length:addedRows(x)}});
+      availableRows.set(x.sheetId,endIndex);
+      continue;
+    }
+    const padding = Math.max(0,endIndex-maxRows);
+    if (padding) requests.push({appendDimension:{sheetId:x.sheetId,dimension:'ROWS',length:padding}});
+    requests.push({insertDimension:{range:{sheetId:x.sheetId,dimension:'ROWS',startIndex:x.at-1,endIndex},inheritFromBefore:true}});
+    availableRows.set(x.sheetId,maxRows+padding+addedRows(x));
+  }
+  const grid = (sheetId,row,rows,col,cols) => ({sheetId,startRowIndex:row-1,endRowIndex:row-1+rows,startColumnIndex:col-1,endColumnIndex:col-1+cols});
+  for (const x of expansions) {
+    const first = insertedStart(x);
+    if (x.clearPlaceholder) requests.push(update(x.sheetId,winterExpandedRow_(x.sheetId,x.clearPlaceholder,expansions),3,''));
+    if (x.newDay) {
+      const d = new Date(x.date+'T00:00:00Z');
+      const weekday = '日月火水木金土'[d.getUTCDay()];
+      requests.push(update(x.sheetId,first,1,(d.getUTCMonth()+1)+'/'+d.getUTCDate()+'（'+weekday+'）'),
+        update(x.sheetId,first,2,weekday));
+    }
+    if (x.addSummary) {
+      if (x.relocateSummary) {
+        const oldSummary = winterExpandedRow_(x.sheetId,x.relocateSummary,expansions);
+        requests.push(update(x.sheetId,oldSummary,1,''),update(x.sheetId,oldSummary,2,''));
+      }
+      const summary = first+x.rowCount;
+      const count = (base, condition) => x.slotIndexes.map(k => {
+        const col = String.fromCharCode(base+k*4);
+        return 'COUNTIF('+col+first+':'+col+(summary-1)+',"'+condition+'")';
+      }).join('+');
+      const formula = (index, fallback) => {
+        const original = x.summaryFormulas[index];
+        if (!original) return fallback;
+        const oldRow = winterExpandedRow_(x.sheetId,x.relocateSummary,expansions);
+        return winterExpandedFormula_(original,x.sheetId,expansions)
+          .replace(/(:\$?[A-Z]{1,2}\$?)(\d+)/g, (match,col,row) => Number(row)===oldRow ? col+(summary-1) : match);
+      };
+      requests.push(update(x.sheetId,summary,1,formula(0,'="授業 "&('+count(68,'?*')+')'),true),
+        update(x.sheetId,summary,2,formula(1,'="先生 "&('+count(69,'?*')+')'),true));
+    }
+    for (const template of x.templates) {
+      const col = 3 + template.slot*4;
+      const donor = winterExpandedRow_(x.sheetId,template.row,expansions);
+      for (let offset=0;offset<x.rowCount;offset+=2) {
+        requests.push({copyPaste:{source:grid(x.sheetId,donor,2,col,4),destination:grid(x.sheetId,first+offset,2,col,4),pasteType:'PASTE_FORMAT',pasteOrientation:'NORMAL'}});
+      }
+    }
+    requests.push({unmergeCells:{range:grid(x.sheetId,first,x.rowCount,3,24)}});
+    for (const k of x.slotIndexes) for (let offset=0;offset<x.rowCount;offset+=2) {
+      requests.push({mergeCells:{range:grid(x.sheetId,first+offset,2,5+k*4,1),mergeType:'MERGE_ALL'}});
+    }
+    for (const k of [0,1,2,3,4,5].filter(k=>!x.slotIndexes.includes(k))) {
+      requests.push({repeatCell:{range:grid(x.sheetId,first,x.rowCount,3+k*4,4),cell:{userEnteredFormat:{backgroundColor:{red:0.72,green:0.85,blue:0.98}}},fields:'userEnteredFormat.backgroundColor'}});
+    }
+  }
+  for (const {slot,label,subject} of plan.edits) {
+    const row = slot.insertKey ? insertedStart(expansions.find(x=>x.key===slot.insertKey))+slot.row : winterExpandedRow_(slot.sheetId,slot.row,expansions);
+    if (slot.label !== label) requests.push(update(slot.sheetId,row,slot.column,label));
+    if (slot.subject !== subject) requests.push(update(slot.sheetId,row,slot.column + 1,subject));
+  }
+  for (const teacher of plan.teacherClears) requests.push(update(teacher.sheetId,winterExpandedRow_(teacher.sheetId,teacher.row,expansions),teacher.column,''));
+  for (const cell of plan.formulaCells || []) {
+    if (expansions.some(x=>x.sheetId===cell.sheetId && x.relocateSummary===cell.row)) continue;
+    if (cell.column>2 || !expansions.some(x=>x.sheetId===cell.sheetId)) continue;
+    const formula = winterExpandedFormula_(cell.formula,cell.sheetId,expansions);
+    if (formula!==cell.formula) requests.push(update(cell.sheetId,winterExpandedRow_(cell.sheetId,cell.row,expansions),cell.column,formula,true));
+  }
+  // Backup, row expansion, formulas and cell edits are one atomic Sheets API request.
+  Sheets.Spreadsheets.batchUpdate({requests}, plan.ss.getId());
+  const {students,lessons,added,removed,moved,subjects} = plan.summary;
+  return (mode === 'create' ? '✓ 時間割作成完了' : '✓ 変更反映完了') + '\n' +
+    plan.schools.join('・') + '校　' + students + '名／' + lessons + 'コマ　追加 ' + added + '／削除 ' + removed +
+    '／日時変更 ' + moved + '／科目変更 ' + subjects + '\n' +
+    Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm:ss');
 }

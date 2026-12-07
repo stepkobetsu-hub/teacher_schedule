@@ -302,3 +302,22 @@ test('fills F4 from a normalized G3 code and keeps configured common timetable s
   context.winterStudentNameEdited(event);
   assert.equal(name,'');
 });
+
+test('direct update plans once for the selected school and returns a result without a second confirmation', () => {
+  const lifecycle = [];
+  const plan = {edits:[{}],notCreated:['作成対象外の生徒'],changes:[],warnings:[],blocked:[]};
+  Object.assign(context,{
+    WINTER_SHEETS:{神領:'神領時間割',大手町:'大手町時間割'},
+    LockService:{getScriptLock:()=>({waitLock:()=>lifecycle.push('lock'),releaseLock:()=>lifecycle.push('release')})},
+    Utilities:{getUuid:()=> 'nonce'},
+    readWinterStudentChanges_:(mode,school)=>{lifecycle.push([mode,school]);return plan;},
+    writeWinterStudentChanges_:(p,mode,nonce)=>{assert.equal(p,plan);lifecycle.push([mode,nonce]);return '完了';},
+    winterDirectPage_:(...args)=>args
+  });
+  assert.match(context.winterStudentQuickApply_('大手町')[1],/完了[\s\S]*作成対象外の生徒/);
+  assert.deepEqual(lifecycle,['lock',['update','大手町'],['update','nonce'],'release']);
+  lifecycle.length=0;
+  plan.warnings.push('警告');
+  assert.equal(context.winterStudentQuickApply_('神領')[3],'閉じて管理画面へ');
+  assert.deepEqual(lifecycle,['lock',['update','神領'],'release']);
+});

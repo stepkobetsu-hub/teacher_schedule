@@ -49,10 +49,10 @@ test('only the selected winter timetable button dims, and a second request is pr
   const html = fs.readFileSync(new URL('../winter_admin.html', import.meta.url), 'utf8');
   const script = html.slice(html.indexOf('let activeStudentTimetableAction'),html.lastIndexOf('</script>'));
   const actions = [];
-  const makeButton = () => ({disabled:false,addEventListener(name,handler){ this[name]=handler; }});
-  const create = makeButton();
-  const update = makeButton();
-  const teacherButton = makeButton();
+  const makeButton = (action,school) => ({disabled:false,dataset:{action,school},addEventListener(name,handler){ this[name]=()=>handler({currentTarget:this}); }});
+  const create = makeButton('create','神領');
+  const update = makeButton('update','大手町');
+  const teacherButton = makeButton('teacher','神領');
   const status = {classList:{remove(){},add(){}},hidden:true};
   const elements = {
     studentTimetableCreate:create, studentTimetableUpdate:update, studentTimetableTeacher:teacherButton,
@@ -62,17 +62,18 @@ test('only the selected winter timetable button dims, and a second request is pr
   };
   let pageshow;
   vm.runInNewContext(script,{
-    $:id=>elements[id],teacherTransferBusy:false,bulkWriteSchedule:()=>{},winterAdminSignedOut:()=>false,
+    $:id=>elements[id],teacherTransferBusy:false,bulkWriteSchedule:()=>{},winterAdminSignedOut:()=>false,canLeaveAdminEdits:()=>true,
     getStepStaffAuth:()=>({systemPortalSessionToken:'test'}),
     WINTER_TIMETABLE_TRANSFER_URL:'https://example.test/',
     window:{addEventListener(name,handler){ pageshow=handler; }},
     document:{
+      querySelectorAll:()=>[create,update,teacherButton],
       body:{append(){}},
       createElement(tag){
         if(tag!=='form')return {};
         const fields = [];
         return {append(field){fields.push(field);},remove(){},submit(){
-          actions.push(fields.find(field=>field.name==='studentAction').value);
+          actions.push(Object.fromEntries(fields.map(field=>[field.name,field.value])));
         }};
       }
     }
@@ -81,13 +82,14 @@ test('only the selected winter timetable button dims, and a second request is pr
   assert.deepEqual([create.disabled,update.disabled],[true,false]);
   assert.match(status.textContent,/新規作成/);
   update.click();
-  assert.deepEqual(actions,['create']);
+  assert.deepEqual(actions,[{studentAction:'create',school:'神領',stepToken:'test',direct:'0'}]);
   pageshow();
   update.click();
   assert.deepEqual([create.disabled,update.disabled],[false,true]);
-  assert.match(status.textContent,/変更反映/);
+  assert.match(status.textContent,/変更を反映中/);
   create.click();
-  assert.deepEqual(actions,['create','update']);
+  assert.deepEqual(actions[1],{studentAction:'update',school:'大手町',stepToken:'test',direct:'1'});
+  assert.equal(actions.length,2);
   pageshow();
   assert.deepEqual([create.disabled,update.disabled],[false,false]);
 });
@@ -153,14 +155,15 @@ test('top teacher button opens the existing transfer preview with its own option
     }}
   });
   vm.runInContext(script,context);
-  const event = {currentTarget:{id:'studentTimetableTeacher'}};
+  const event = {currentTarget:{dataset:{action:'teacher',school:'大手町'}}};
   await context.bulkWriteSchedule(event);
   await context.bulkWriteSchedule(event);
-  assert.deepEqual(buttonStates,['teacher']);
+  assert.deepEqual(buttonStates,[event.currentTarget]);
   assert.equal(submissions.length,1);
   assert.equal(submissions[0].conditional,'1');
   assert.equal(submissions[0].overwrite,'0');
-  assert.equal(submissions[0].studentAction,undefined);
+  assert.equal(submissions[0].studentAction,'teacher');
+  assert.equal(submissions[0].school,'大手町');
   assert.equal(submissions[0].stepToken,'test-token');
   assert.deepEqual(JSON.parse(submissions[0].payload).entries.map(row=>row.school),['神領','大手町']);
 });
@@ -208,4 +211,22 @@ test('unauthenticated winter transfer requests cannot read the spreadsheet', () 
   for (const parameter of [{payload:'test'},{studentAction:'update'}]) {
     assert.match(context.doPost({parameter}),/STEP管理者としてログイン/);
   }
+});
+
+test('one-school teacher apply preserves other school assignments and excludes their time conflicts', () => {
+  const source = fs.readFileSync(new URL('../winter_2026_timetable_transfer.gs', import.meta.url), 'utf8');
+  const context = vm.createContext({});
+  vm.runInContext(source,context);
+  const a={code:'1001',name:'講師A',value:'○'}, b={code:'1002',name:'講師B',value:'○'};
+  const date='2026/12/22';
+  const input={
+    names:new Map([[a.code,a.name],[b.code,b.name]]),completeRoster:true,
+    map:new Map([['神領|'+date+'|0',new Map([[a.code,a],[b.code,b]])]])
+  };
+  const groups=[
+    {school:'神領',date,slot:0,row:4,col:5,existing:'',students:1},
+    {school:'大手町',date,slot:0,row:4,col:5,existing:a.name,students:1}
+  ];
+  const plan = context.winterDirectPlan_(input,groups,false,true,'神領');
+  assert.deepEqual(Array.from(plan.changes,change=>[change.school,change.name]),[['神領',b.name]]);
 });
