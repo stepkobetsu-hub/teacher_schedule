@@ -1076,7 +1076,7 @@ async function loadStatusView(){
     }else{
       h += '<table class="statusTable"><thead><tr><th>コード</th><th>氏名</th><th>メール</th></tr></thead><tbody>';
       notSubmitted.forEach(x=>{
-        h += '<tr><td>'+x.code+'</td><td>'+x.name+'</td><td>'+(x.email||'')+'</td></tr>';
+        h += '<tr><td>'+x.code+'</td><td>'+x.name+'</td><td>'+escapeHtml(x.email||'')+'</td></tr>';
       });
       h += '</tbody></table>';
     }
@@ -1088,7 +1088,7 @@ async function loadStatusView(){
       h += '<table class="statusTable"><thead><tr><th>コード</th><th>氏名</th><th>登録件数</th><th>メール</th></tr></thead><tbody>';
       submitted.forEach(x=>{
         const count = availRows.filter(r => String(r.teacher_code) === String(x.code)).length;
-        h += '<tr><td>'+x.code+'</td><td>'+x.name+'</td><td>'+count+'</td><td>'+(x.email||'')+'</td></tr>';
+        h += '<tr><td>'+x.code+'</td><td>'+x.name+'</td><td>'+count+'</td><td>'+escapeHtml(x.email||'')+'</td></tr>';
       });
       h += '</tbody></table>';
     }
