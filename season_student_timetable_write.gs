@@ -416,6 +416,27 @@ function winterStudentApply(nonce) {
 }
 
 
+function winterStudentResultPage_(heading, message, applied = false) {
+  const title = '生徒時間割の変更反映';
+  const escape = value => String(value).replace(/[&<>"']/g, character => ({
+    '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+  })[character]);
+  return HtmlService.createHtmlOutput(
+    '<!doctype html><html lang="ja"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1"><base target="_top">' +
+    '<style>body{margin:0;padding:24px;background:#eef4ff;color:#17324d;font:16px system-ui,sans-serif}' +
+    'main{max-width:720px;margin:auto;padding:24px;background:#fff;border-radius:16px;box-shadow:0 8px 25px #17324d20}' +
+    'h1{font-size:24px}.outcome{margin:0;padding:14px 16px;border-radius:8px;background:#eef3fb;font-size:1.35rem}' +
+    '.outcome.applied{background:#e7f6eb;color:#166534}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.7}' +
+    '.return-link{box-sizing:border-box;display:flex;width:100%;min-height:60px;align-items:center;justify-content:center;' +
+    'margin-top:24px;padding:12px 18px;border-radius:8px;background:#1555bc;color:#fff;font-size:1.2rem;font-weight:700;text-decoration:none}' +
+    '.return-link:hover{background:#124794}.return-link:focus-visible{outline:3px solid #17324d;outline-offset:3px}</style></head>' +
+    '<body><main><h1>' + title + '</h1><h2 class="outcome' + (applied ? ' applied' : '') + '">' + escape(heading) + '</h2>' +
+    '<pre>' + escape(message) + '</pre><a class="return-link" href="' + WINTER_ADMIN_URL +
+    '">閉じて管理画面へ</a></main></body></html>'
+  ).setTitle(title);
+}
+
 function winterStudentQuickApply_(school) {
   if (!Object.hasOwn(WINTER_SHEETS,school)) throw new Error('変更を反映する校舎を選択してください。');
   const lock = LockService.getScriptLock();
@@ -429,15 +450,15 @@ function winterStudentQuickApply_(school) {
     const skipped = plan.notCreated.length
       ? '\n\n生徒マスタB列により作成対象外：'+plan.notCreated.length+'名\n'+plan.notCreated.join('\n')
       : '';
-    if (warnings.length) return winterDirectPage_('変更を反映できません',school+'校\n'+warnings.join('\n')+skipped,'','閉じて管理画面へ');
-    if (!plan.edits.length) return winterDirectPage_('更新なし',school+'校の生徒時間割に変更はありません。'+skipped,'','閉じて管理画面へ');
+    if (warnings.length) return winterStudentResultPage_('変更を反映できません',school+'校\n'+warnings.join('\n')+skipped);
+    if (!plan.edits.length) return winterStudentResultPage_('更新なし',school+'校の生徒時間割に変更はありません。'+skipped);
     const result = writeWinterStudentChanges_(plan,'update',Utilities.getUuid());
     const reviews = plan.changes.filter(change=>change.teacherReview).map(change=>{
       const lesson = change.after || change.before;
       return [lesson.name,lesson.date,lesson.time,lesson.subject].join(' ');
     });
     const reviewText = '\n\n講師担当の再確認：'+reviews.length+'件'+(reviews.length?'\n'+reviews.join('\n'):'');
-    return winterDirectPage_('生徒時間割の変更反映',result+reviewText+skipped,'','閉じて管理画面へ');
+    return winterStudentResultPage_('✓ 反映しました',result.replace(/^✓ 変更反映完了\n/, '')+reviewText+skipped,true);
   } finally {
     lock.releaseLock();
   }
