@@ -311,13 +311,18 @@ test('direct update plans once for the selected school and returns a result with
     LockService:{getScriptLock:()=>({waitLock:()=>lifecycle.push('lock'),releaseLock:()=>lifecycle.push('release')})},
     Utilities:{getUuid:()=> 'nonce'},
     readWinterStudentChanges_:(mode,school)=>{lifecycle.push([mode,school]);return plan;},
-    writeWinterStudentChanges_:(p,mode,nonce)=>{assert.equal(p,plan);lifecycle.push([mode,nonce]);return '完了';},
-    winterDirectPage_:(...args)=>args
+    writeWinterStudentChanges_:(p,mode,nonce)=>{assert.equal(p,plan);lifecycle.push([mode,nonce]);return '✓ 変更反映完了\n神領 <確認>';},
+    WINTER_ADMIN_URL:'https://example.test/winter_admin.html',
+    HtmlService:{createHtmlOutput:html=>({setTitle:()=>html})}
   });
-  assert.match(context.winterStudentQuickApply_('大手町')[1],/完了[\s\S]*作成対象外の生徒/);
+  const success = context.winterStudentQuickApply_('大手町');
+  assert.match(success,/<h2 class="outcome applied">✓ 反映しました<\/h2>[\s\S]*神領 &lt;確認&gt;[\s\S]*作成対象外の生徒/);
+  assert.match(success,/<a class="return-link" href="https:\/\/example.test\/winter_admin.html">閉じて管理画面へ<\/a>/);
   assert.deepEqual(lifecycle,['lock',['update','大手町'],['update','nonce'],'release']);
   lifecycle.length=0;
   plan.warnings.push('警告');
-  assert.equal(context.winterStudentQuickApply_('神領')[3],'閉じて管理画面へ');
+  const blocked = context.winterStudentQuickApply_('神領');
+  assert.match(blocked,/<h2 class="outcome">変更を反映できません<\/h2>/);
+  assert.doesNotMatch(blocked,/反映しました/);
   assert.deepEqual(lifecycle,['lock',['update','神領'],'release']);
 });

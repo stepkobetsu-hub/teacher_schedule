@@ -14,6 +14,7 @@ body{margin:0;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Noto Sans 
 .header p{margin:6px 0 0;font-size:12px}
 .wrap{max-width:1180px;margin:0 auto;padding:16px}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}
+.scheduleToolbar > .row{margin:0}
 .topTimetableLinks{display:flex;gap:8px;flex-wrap:wrap;margin-left:12px;align-items:center}
 .topTimetableLink{display:inline-flex;align-items:center;justify-content:center;padding:11px 15px;border-radius:9px;background:#087f5b;color:#fff;text-decoration:none;font-weight:800;font-size:14px;white-space:nowrap}
 .topTimetableLink.otemachi{background:#087eaa}.topTimetableLink:hover{filter:brightness(.9)}.topTimetableLink:focus-visible{outline:3px solid #e65100;outline-offset:3px}
@@ -175,15 +176,6 @@ input[type=file]{font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radi
 </div>
 
 <div id="adminApp" class="wrap hidden">
-  <div class="row schools noPrint">
-    <button id="schoolS" class="school active" type="button">神領校</button>
-    <button id="schoolO" class="school" type="button">大手町校</button>
-    <nav class="topTimetableLinks" aria-label="冬休み時間割を開く">
-      <a class="topTimetableLink" href="https://docs.google.com/spreadsheets/d/1a20-wWWmTgzXDR7J0cO2VNZUWE9o171GcO-708mLjnA/edit?gid=2026112901#gid=2026112901" target="_blank" rel="noopener noreferrer">📅 神領校の時間割を開く ↗</a>
-      <a class="topTimetableLink otemachi" href="https://docs.google.com/spreadsheets/d/1a20-wWWmTgzXDR7J0cO2VNZUWE9o171GcO-708mLjnA/edit?gid=2026112902#gid=2026112902" target="_blank" rel="noopener noreferrer">📅 大手町校の時間割を開く ↗</a>
-    </nav>
-  </div>
-
   <section class="card noPrint studentTimetable">
     <div class="studentTimetablePair">
       <button id="studentTimetableCreateS" data-action="create" data-school="神領" aria-describedby="studentTimetableCreateHelp" class="studentTimetableAction blue" type="button">① 生徒時間割を新規作成する（神領校）</button>
@@ -206,12 +198,22 @@ input[type=file]{font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radi
     </div>
     <p id="studentTimetableStatus" role="status" hidden></p>
   </section>
-  <div class="row tabs noPrint">
-    <button id="tabSlots" class="tab active" type="button">授業枠設定</button>
-    <button id="tabTeachers" class="tab" type="button">先生別一覧</button>
-    <button id="tabStatus" class="tab" type="button">提出状況一覧</button>
-    <button id="tabTeacherMaster" class="tab" type="button">講師登録</button>
-    <button id="tabBackup" class="tab" type="button">バックアップ</button>
+  <div class="row scheduleToolbar noPrint">
+    <div class="row schools">
+      <button id="schoolS" class="school active" type="button">神領校</button>
+      <button id="schoolO" class="school" type="button">大手町校</button>
+      <nav class="topTimetableLinks" aria-label="冬休み時間割を開く">
+        <a class="topTimetableLink" href="https://docs.google.com/spreadsheets/d/1a20-wWWmTgzXDR7J0cO2VNZUWE9o171GcO-708mLjnA/edit?gid=2026112901#gid=2026112901" target="_blank" rel="noopener noreferrer">📅 神領校の時間割を開く ↗</a>
+        <a class="topTimetableLink otemachi" href="https://docs.google.com/spreadsheets/d/1a20-wWWmTgzXDR7J0cO2VNZUWE9o171GcO-708mLjnA/edit?gid=2026112902#gid=2026112902" target="_blank" rel="noopener noreferrer">📅 大手町校の時間割を開く ↗</a>
+      </nav>
+    </div>
+    <div class="row tabs">
+      <button id="tabSlots" class="tab active" type="button">授業枠設定</button>
+      <button id="tabTeachers" class="tab" type="button">先生別一覧</button>
+      <button id="tabStatus" class="tab" type="button">提出状況一覧</button>
+      <button id="tabTeacherMaster" class="tab" type="button">講師登録</button>
+      <button id="tabBackup" class="tab" type="button">バックアップ</button>
+    </div>
   </div>
 
   <section id="viewSlots" class="card">
