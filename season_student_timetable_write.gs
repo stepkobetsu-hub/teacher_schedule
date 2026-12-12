@@ -79,6 +79,9 @@ function placeSeasonStudentChanges_(changes, slots, replace, layouts = []) {
 // Explicit policy: middle-school students without an individual schedule attend the common schedule.
 // Programming-only and students without a common grade are retained from the existing schedule.
 function winterStudentParticipation_(student, individual, rules) {
+  if (student.masterNonParticipant === '0') {
+    return individual.has(student.code) ? 'individual' : 'notParticipating';
+  }
   if (student.masterNonParticipant) return 'notParticipating';
   if (student.programmingOnly) return 'existing';
   if (rules[student.code] === 'excluded') return 'excluded';
@@ -196,15 +199,17 @@ function readWinterStudentChanges_(mode, selection) {
       });
     }
     const eligible = roster.filter(student => student.school === school);
+    const individual = new Set(sources.filter(source => source.code).map(source => source.code));
     for (const student of eligible) {
       if (student.masterNonParticipant === undefined) {
         warnings.push(school + ' ' + student.code + ' 生徒マスタのB列を確認できません。');
-      } else if (student.masterNonParticipant) {
+      } else if (student.masterNonParticipant === '0' && !individual.has(student.code)) {
+        notCreated.push(school + ' ' + student.code + ' ' + student.name + ' — B列が0で個別時間割が未登録');
+      } else if (student.masterNonParticipant === '空欄') {
         notCreated.push(school + ' ' + student.code + ' ' + student.name + ' — 生徒マスタのB列が' +
           student.masterNonParticipant + 'のため作成対象外');
       }
     }
-    const individual = new Set(sources.filter(source => source.code).map(source => source.code));
     const participation = new Map(eligible.map(student => [
       student.code, student.masterNonParticipant === undefined ? 'unmatched' : winterStudentParticipation_(student,individual,rules)
     ]));
@@ -276,7 +281,7 @@ function readWinterStudentChanges_(mode, selection) {
         if (['notParticipating','unmatched'].includes(participation.get(student.code))) continue;
         const candidate = plan.lessons.find(lesson => lesson.code === student.code &&
           lesson.date === date && lesson.time === time);
-        if (rules[student.code] !== 'excluded' && /プロ|入試特訓|申込者未確認/.test(norm(subject)) &&
+        if (student.masterNonParticipant !== '0' && rules[student.code] !== 'excluded' && /プロ|入試特訓|申込者未確認/.test(norm(subject)) &&
             norm(candidate?.subject) !== norm(subject)) {
           if (candidate) warnings.push(school + ' ' + student.code + ' ' + date + ' ' + time + ' 特別授業と重複しています。');
           retained.add(student.code);
