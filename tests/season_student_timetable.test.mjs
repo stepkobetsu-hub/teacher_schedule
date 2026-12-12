@@ -186,7 +186,7 @@ test('creates capacity for a compact day and for a requested day missing from th
   assert.equal(context.winterExpandedRow_(1,6,plan.expansions),9);
 });
 
-test('matches the student master by code and excludes zero or blank before selecting individual lessons', () => {
+test('matches the student master by code and uses individual lessons for zero and excludes blank', () => {
   vm.runInContext(readFileSync(new URL('../season_student_timetable_audit.gs', import.meta.url), 'utf8'), context);
   const normalize = value => String(value ?? '').normalize('NFKC').replace(/\s/g, '');
   const flags = context.winterMasterParticipation_([
@@ -200,7 +200,8 @@ test('matches the student master by code and excludes zero or blank before selec
   assert.equal(flags.has('9005'),false);
   for (const code of ['9001','9002','9003','9004']) {
     const student = {code,grade:'中１',masterNonParticipant:flags.get(code)};
-    assert.equal(participation(student,new Set([code]),{}),code==='9004'?'individual':'notParticipating');
+    assert.equal(participation(student,new Set([code]),{}),code==='9002'?'notParticipating':'individual');
+    assert.equal(participation(student,new Set(),{}),code==='9004'?'common':'notParticipating');
   }
 });
 
