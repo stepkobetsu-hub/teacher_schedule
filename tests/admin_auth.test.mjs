@@ -113,8 +113,7 @@ test('winter teacher apply button fills the form width and shows its running sta
   });
   vm.runInContext(source,context);
   Object.assign(context,{
-    winterInput_:()=>({}),winterRead_:()=>({groups:[],warnings:[]}),
-    winterDirectPlan_:()=>({changes:[{school:'神領',date:'2026/12/20',slot:0, name:'テスト'}],shortages:[]}),
+    winterDirectReadPlan_:()=>({read:{warnings:[]},plan:{changes:[{school:'神領',date:'2026/12/20',slot:0,name:'テスト'}],shortages:[],expansions:[],conflicts:[]}}),
     winterDirectSignature_:()=> 'signature',winterDirectHash_:()=> 'hash',winterStudentAuth_:()=> 'staff'
   });
   const html = context.doPost({parameter:{payload:'test',stepToken:'private-token-for-testing'}});
