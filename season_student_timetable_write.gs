@@ -119,7 +119,7 @@ function winterOpenSlotIndexes_(school, date) {
 }
 
 // Find an insertion boundary inside each existing date block without splitting any merged cell.
-function winterExpansionLayouts_(school, sheetId, values, formulas, ranges, groups, slots, times, requestedDates = [], maxRows = values.length) {
+function winterExpansionLayouts_(school, sheetId, values, formulas, ranges, groups, slots, times, requestedDates = [], maxRows = values.length, teacherSlots) {
   const layouts = [];
   const days = [];
   for (let i=1;i<values.length;i++) {
@@ -136,7 +136,7 @@ function winterExpansionLayouts_(school, sheetId, values, formulas, ranges, grou
   }
   const cutsMerge = at => ranges.some(r => r.row<at && r.row+r.rows>at);
   for (const {date,start,end,newDay} of allDays) {
-    const indexes = winterOpenSlotIndexes_(school,date);
+    const indexes = teacherSlots ? teacherSlots.get(date) || [] : winterOpenSlotIndexes_(school,date);
     if (!indexes.length) continue;
     const summary = values.findIndex((row,j) => j>=start && j<end && (/^本日の授業数/.test(row[0]) || formulas[j][0]))+1;
     let at = newDay ? start : summary || end;
@@ -151,18 +151,18 @@ function winterExpansionLayouts_(school, sheetId, values, formulas, ranges, grou
     const templates = [];
     for (let k=0;k<times.length;k++) {
       const candidates = groups.filter(g => g.school===school && g.slot===k &&
-        slots.some(s => s.row===g.row && s.time===times[k] && s.label && s.subject && s.editable));
+        (teacherSlots || slots.some(s => s.row===g.row && s.time===times[k] && s.label && s.subject && s.editable)));
       const sameDay = candidates.filter(g => g.date.replaceAll('/','-')===date);
       const same = sameDay.find(g=>g.row>start+1 && g.row+1<at) || sameDay[0];
       const donor = same || candidates[0];
       if (indexes.includes(k) && donor) templates.push({slot:k,row:donor.row,pair:true});
     }
-    const available = indexes.filter(k => templates.some(t => t.slot===k && t.pair));
+    const available = teacherSlots ? indexes : indexes.filter(k => templates.some(t => t.slot===k && t.pair));
     if (!available.length) continue;
     layouts.push({school,sheetId,date,at,slotIndexes:available,times:available.map(k=>times[k]),templates,
-      maxRows,newDay:Boolean(newDay),relocateSummary,addSummary:Boolean(newDay || relocateSummary),
+      maxRows,start,summaryRow:summary,newDay:Boolean(newDay),relocateSummary,addSummary:Boolean(newDay || relocateSummary),
       summaryFormulas:relocateSummary ? formulas[relocateSummary-1].slice(0,2) : [],
-      clearPlaceholder:!newDay && values[start-1][2] === '授業予定なし' && !formulas[start-1][2] ? start : 0});
+      clearPlaceholder:!teacherSlots && !newDay && values[start-1][2] === '授業予定なし' && !formulas[start-1][2] ? start : 0});
   }
   return layouts;
 }
@@ -469,7 +469,7 @@ function winterStudentQuickApply_(school) {
   }
 }
 
-function writeWinterStudentChanges_(plan, mode, nonce) {
+function writeWinterScheduleBatch_(plan, nonce, backupLabel) {
   const requests = [];
   const ids = new Set(plan.ss.getSheets().map(sheet => sheet.getSheetId()));
   const stamp = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyyMMdd_HHmmss');
@@ -479,7 +479,7 @@ function writeWinterStudentChanges_(plan, mode, nonce) {
     ids.add(backupId);
     requests.push({duplicateSheet:{
       sourceSheetId:plan.ss.getSheetByName(WINTER_SHEETS[school]).getSheetId(),
-      newSheetId:backupId, newSheetName:'生徒時間割バックアップ_' + school + '_' + stamp + '_' + nonce.slice(0,8)
+      newSheetId:backupId, newSheetName:backupLabel + '_' + school + '_' + stamp + '_' + nonce.slice(0,8)
     }}, {updateSheetProperties:{properties:{sheetId:backupId,hidden:true},fields:'hidden'}});
   }
   const update = (sheetId,row,column,value,isFormula=false) => ({
@@ -557,14 +557,31 @@ function writeWinterStudentChanges_(plan, mode, nonce) {
     if (slot.subject !== subject) requests.push(update(slot.sheetId,row,slot.column + 1,subject));
   }
   for (const teacher of plan.teacherClears) requests.push(update(teacher.sheetId,winterExpandedRow_(teacher.sheetId,teacher.row,expansions),teacher.column,''));
+  for (const teacher of plan.teacherWrites || []) {
+    const expansion = expansions.find(x => x.key === teacher.insertKey);
+    const row = expansion ? insertedStart(expansion) + teacher.row : winterExpandedRow_(teacher.sheetId,teacher.row,expansions);
+    requests.push(update(teacher.sheetId,row,teacher.column,teacher.value));
+  }
   for (const cell of plan.formulaCells || []) {
     if (expansions.some(x=>x.sheetId===cell.sheetId && x.relocateSummary===cell.row)) continue;
     if (cell.column>2 || !expansions.some(x=>x.sheetId===cell.sheetId)) continue;
-    const formula = winterExpandedFormula_(cell.formula,cell.sheetId,expansions);
+    const expansion = expansions.find(x=>x.extendTotals && x.sheetId===cell.sheetId && x.summaryRow===cell.row);
+    const formula = expansion ? cell.formula.replace(/(\$?[A-Z]{1,2}\$?)(\d+):(\$?[A-Z]{1,2}\$?)(\d+)/g,
+      (_,a,first,b,last) => {
+        const adjustedFirst = winterExpandedRow_(cell.sheetId,Number(first),expansions);
+        const adjustedLast = Number(first)>=expansion.start && Number(last)===expansion.at-1
+          ? insertedStart(expansion)+expansion.rowCount-1
+          : winterExpandedRow_(cell.sheetId,Number(last),expansions);
+        return a+adjustedFirst+':'+b+adjustedLast;
+      }) : winterExpandedFormula_(cell.formula,cell.sheetId,expansions);
     if (formula!==cell.formula) requests.push(update(cell.sheetId,winterExpandedRow_(cell.sheetId,cell.row,expansions),cell.column,formula,true));
   }
   // Backup, row expansion, formulas and cell edits are one atomic Sheets API request.
   Sheets.Spreadsheets.batchUpdate({requests}, plan.ss.getId());
+}
+
+function writeWinterStudentChanges_(plan, mode, nonce) {
+  writeWinterScheduleBatch_(plan, nonce, '生徒時間割バックアップ');
   const {students,lessons,added,removed,moved,subjects} = plan.summary;
   return (mode === 'create' ? '✓ 時間割作成完了' : '✓ 変更反映完了') + '\n' +
     plan.schools.join('・') + '校　' + students + '名／' + lessons + 'コマ　追加 ' + added + '／削除 ' + removed +
