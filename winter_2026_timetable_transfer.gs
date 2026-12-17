@@ -227,6 +227,7 @@ function doPost(e){
   catch(e){return ContentService.createTextOutput('STEP管理者としてログインし、管理画面から開き直してください。');}
   try{
     const {studentAction,school:requestedSchool,direct}=e.parameter;
+    if(studentAction==='organize')return winterOrganizePreview_(requestedSchool,staff,token);
     if(studentAction==='update'&&direct==='1')return winterStudentQuickApply_(requestedSchool);
     if(studentAction&&studentAction!=='teacher')return winterStudentPreview_(e.parameter);
     const school=studentAction==='teacher'?requestedSchool:'';
@@ -279,3 +280,4 @@ function winterDirectApply(raw,conditional,overwrite,nonce){
 
 // 初回のみ実行し、固定の時間割へのアクセス権限を確認する（書き込みなし）。
 function winterDirectAuthorize(){const ss=SpreadsheetApp.openById(WINTER_DIRECT_ID);if(!Object.values(WINTER_SHEETS).every(n=>ss.getSheetByName(n)))throw new Error('対象シートが見つかりません。');console.log('冬休み時間割へのアクセス確認成功：'+ss.getName());}
+

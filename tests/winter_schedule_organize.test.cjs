@@ -1,0 +1,20 @@
+const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict'),crypto=require('node:crypto');
+const context=vm.createContext({WINTER_SHEETS:{'神領':'★神領冬時間割'},WINTER_SLOTS:['13:00','14:20','15:45','17:10','18:35','20:00'],winterDirectHash_:s=>crypto.createHash('sha256').update(s).digest('hex')});
+vm.runInContext(fs.readFileSync('winter_schedule_organize.gs','utf8'),context);
+const v=Array.from({length:16},()=>Array(26).fill(''));
+const m=[];
+for(let k=0;k<6;k++){v[0][2+4*k]=['13:00','14:20','15:45','17:10','18:35','20:00'][k];v[0][4+4*k]='担当';}
+v[1][0]='12/21（月）';v[1][1]='月';v[11][0]='本日の授業数';v[12][0]='12/22（火）';v[12][1]='火';v[15][0]='本日の授業数';
+for(const r of [1,3,5,7,9,12])m.push({getRow:()=>r+1,getColumn:()=>5,getNumRows:()=>2,getNumColumns:()=>1});
+const set=(r,n,s,t)=>{v[r][2]=n;v[r][3]=s;if(t)v[r][4]=t;};
+set(2,'A（中３）','FP英語');set(3,'B（中１）','数学','T1');set(4,'C（小２）','算数');set(5,'D（中２）','FP理科','△T2');set(8,'E（高１）','英語');set(9,'F（小１）','計算・漢字','T3');set(13,'G（小３）','理科');
+const blank=Array.from({length:16},()=>Array(26).fill(''));
+const sh={getSheetId:()=>123,getLastRow:()=>16,getRange:()=>({getDisplayValues:()=>v,getValues:()=>v,getFormulas:()=>blank,getNotes:()=>blank,getMergedRanges:()=>m}),getConditionalFormatRules:()=>[]};
+context.ss={getSheetByName:()=>sh};
+const p=vm.runInContext("winterOrganizeReadPlan_(ss,'神領')",context);
+for(const e of p.edits)v[e.r][e.c]=e.value;
+assert.deepEqual(v.slice(1,7).map(r=>r[2]),['C（小２）','B（中１）','E（高１）','F（小１）','D（中２）','A（中３）']);
+assert.deepEqual(v.slice(1,11).map(r=>r[4]),['T1','','△T2','','T3','','','','','']);
+assert.equal(v[12][2],'G（小３）');assert.equal(v[11][0],'本日の授業数');
+assert.equal(vm.runInContext("winterOrganizeReadPlan_(ss,'神領')",context).edits.length,0);
+console.log('Passed: class sort, teacher compaction, high school rank, FP priority, day boundaries, summary preservation, idempotence');

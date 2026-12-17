@@ -153,6 +153,7 @@ input[type=file]{font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radi
 .studentTimetablePair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .studentTimetableAction[data-action="update"]{background:#a84411}
 .studentTimetableAction[data-action="teacher"]{background:#17634a}
+.studentTimetableAction[data-action="organize"]{background:#7652ac}
 @media(max-width:600px){.studentTimetableAction{font-size:16px;padding:10px;overflow-wrap:anywhere}}
 .teacherTimetableOptions{display:flex;flex-wrap:wrap;gap:8px 20px;margin:8px 0 12px}
 #studentTimetableStatus.error{color:#991b1b}
@@ -196,6 +197,11 @@ input[type=file]{font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radi
       <label><input id="includeConditionalTop" type="checkbox" checked> △も仮入力する</label>
       <label><input id="overwriteTeachersTop" type="checkbox" checked> 最新回答で担当欄を更新（なし・未回答は解除）</label>
     </div>
+    <div class="studentTimetablePair">
+      <button id="studentTimetableOrganizeS" data-action="organize" data-school="神領" aria-describedby="studentTimetableOrganizeHelp" class="studentTimetableAction" type="button">④ 空欄カット＆授業整理（学年順＆FP・計算など）（神領校）</button>
+      <button id="studentTimetableOrganizeO" data-action="organize" data-school="大手町" aria-describedby="studentTimetableOrganizeHelp" class="studentTimetableAction" type="button">④ 空欄カット＆授業整理（学年順＆FP・計算など）（大手町校）</button>
+    </div>
+    <p id="studentTimetableOrganizeHelp">日付・時間帯ごとに生徒・科目と講師の空欄をつめ、講師が必要な授業を学年順・色付きで上に、FP・計算などをその下に学年順で整理します。</p>
     <p id="studentTimetableStatus" role="status" hidden></p>
   </section>
   <div class="row scheduleToolbar noPrint">
@@ -1867,7 +1873,7 @@ const studentTimetableButtons = document.querySelectorAll('.studentTimetableActi
 
 function setStudentTimetableBusy(button){
   activeStudentTimetableAction=button;
-  for(const candidate of studentTimetableButtons)candidate.disabled=candidate===button;
+  for(const candidate of studentTimetableButtons)candidate.disabled=button!==null;
   $('includeConditionalTop').disabled=button?.dataset.action==='teacher';
   $('overwriteTeachersTop').disabled=button?.dataset.action==='teacher';
 }
@@ -1896,7 +1902,7 @@ function openStudentTimetablePreview(event){
     document.body.append(form);
     status.textContent=school+'校：'+(studentAction==='create'
       ? '新規作成の確認画面を読み込み中…'
-      : '生徒時間割の変更を反映中…');
+      : studentAction==='organize' ? '授業整理の確認画面を読み込み中…' : '生徒時間割の変更を反映中…');
     try{form.submit();}finally{form.remove();}
   }catch(error){
     setStudentTimetableBusy(null);
@@ -1917,3 +1923,4 @@ window.addEventListener('pageshow',()=>{
 </script>
 </body>
 </html>
+
