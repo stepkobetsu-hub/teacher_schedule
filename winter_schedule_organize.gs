@@ -120,12 +120,12 @@ function winterOrganizeRules_(plan){
 }
 function winterOrganizePreview_(school,staff,token){
   const plan=winterOrganizeReadPlan_(SpreadsheetApp.openById(WINTER_DIRECT_ID),school),s=plan.stats;
-  if(!s.slots)return winterDirectPage_('整理対象なし',school+'校の整理対象時間帯がありません。','');
+  if(!s.slots)return winterDirectPage_('整理対象なし',school+'校の整理対象時間帯がありません。','',undefined,school);
   const nonce=Utilities.getUuid();
   CacheService.getUserCache().put('winterOrganize:'+nonce,JSON.stringify({school,staff,token,signature:plan.signature}),600);
   const message=school+'校：'+s.slots+'時間帯\n生徒・科目：'+s.students+'件（移動 '+s.studentMoves+'件）\n講師：'+s.teachers+'件（移動 '+s.teacherMoves+'件）\n特訓・備考・数式など保護した箇所：'+s.protected+'行\n\n生徒と科目をセットで、英語・数学・算数・国語・理科・社会を上に学年順、その直下にFP・計算・プログラミングなどを学年順に並べます。講師は同じ日・時間帯の空欄を上につめます。授業内容・人数・日付・時間帯は変えません。講師との組合せは整理後にご確認ください。\n実行前に非表示のバックアップを作成します。';
   const js='const b=document.getElementById("apply"),r=document.getElementById("result");b.textContent="④ 空欄カット＆授業整理を実行する";b.onclick=()=>{if(b.disabled)return;b.disabled=true;b.textContent="整理中…";google.script.run.withSuccessHandler(v=>{r.textContent=v;b.textContent="✓ 整理完了";b.classList.add("done");r.classList.add("done")}).withFailureHandler(e=>{r.textContent="整理できませんでした。"+e.message;b.textContent="管理画面から再実行してください";b.classList.add("failed");r.classList.add("failed")}).winterOrganizeApply('+JSON.stringify(nonce)+');};';
-  return winterDirectPage_('④ 空欄カット＆授業整理',message,js);
+  return winterDirectPage_('④ 空欄カット＆授業整理',message,js,undefined,school);
 }
 function winterOrganizeApply(nonce){
   if(typeof nonce!=='string'||!/^[-a-f0-9]{36}$/.test(nonce))throw new Error('確認情報が不正です。');

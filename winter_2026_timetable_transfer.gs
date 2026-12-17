@@ -215,9 +215,17 @@ function winterDirectReadPlan_(ss, raw, conditional, overwrite, school) {
 }
 
 function winterDirectSignature_(p){return winterDirectHash_(JSON.stringify([p.changes.map(g=>[g.school,g.date,g.slot,g.row,g.col,g.oldValue,g.name,g.insertKey]),p.expansions,p.formulaCells,p.conflicts]));}
-function winterDirectPage_(title,message,js,returnLabel="管理者画面へ戻る"){
+function winterScheduleNav_(school,returnLabel='管理者画面へ戻る'){
+  const gids={'神領':'2026112901','大手町':'2026112902'};
+  const schools=Object.hasOwn(gids,school)?[school]:(school==='both'||!school?Object.keys(gids):[]);
+  const base='https://docs.google.com/spreadsheets/d/'+WINTER_DIRECT_ID+'/edit?gid=';
+  const style='box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:12px 18px;border-radius:8px;color:#fff;font:700 1rem system-ui;text-decoration:none;text-align:center;';
+  const sheetLinks=schools.map(s=>'<a target="_blank" rel="noopener noreferrer" href="'+base+gids[s]+'#gid='+gids[s]+'" style="'+style+'background:#17634a">★'+s+'冬時間割を開く</a>').join('');
+  return '<nav aria-label="時間割と管理者画面" style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:24px">'+sheetLinks+'<a href="'+WINTER_ADMIN_URL+'" style="'+style+'background:#1555bc">'+returnLabel+'</a></nav>';
+}
+function winterDirectPage_(title,message,js,returnLabel="管理者画面へ戻る",school=""){
   const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-  return HtmlService.createHtmlOutput('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base target="_top"><style>body{font:16px system-ui,sans-serif;background:#eef4ff;color:#17324d;margin:0;padding:24px}main{max-width:720px;margin:auto;background:white;border-radius:16px;padding:24px;box-shadow:0 8px 25px #17324d20}h1{font-size:24px}pre{white-space:pre-wrap;font:inherit;line-height:1.7}button,a{display:inline-block;padding:12px 18px;border-radius:8px;font:inherit;font-weight:700}#apply{box-sizing:border-box;width:100%;min-height:60px;border:0;background:#1555bc;color:white;cursor:pointer;font-size:1.2rem}#apply:disabled{opacity:.55;cursor:default}button#apply.done:disabled{opacity:1;background:#166534;color:#fff}button#apply.failed:disabled{opacity:1;background:#b91c1c;color:#fff}#result.done{font-weight:800;color:#166534}#result.failed{font-weight:800;color:#b91c1c}a{color:#1555bc}#result{white-space:pre-wrap}</style></head><body><main><h1>'+esc(title)+'</h1><pre>'+esc(message)+'</pre>'+(js?'<button id="apply" type="button">担当欄へ反映する</button><p id="result" role="status"></p>':'')+'<a href="'+WINTER_ADMIN_URL+'">'+esc(returnLabel)+'</a></main>'+(js?'<script>'+js+'</script>':'')+'</body></html>').setTitle(title);
+  return HtmlService.createHtmlOutput('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base target="_top"><style>body{font:16px system-ui,sans-serif;background:#eef4ff;color:#17324d;margin:0;padding:24px}main{max-width:720px;margin:auto;background:white;border-radius:16px;padding:24px;box-shadow:0 8px 25px #17324d20}h1{font-size:24px}pre{white-space:pre-wrap;font:inherit;line-height:1.7}button,a{display:inline-block;padding:12px 18px;border-radius:8px;font:inherit;font-weight:700}#apply{box-sizing:border-box;width:100%;min-height:60px;border:0;background:#1555bc;color:white;cursor:pointer;font-size:1.2rem}#apply:disabled{opacity:.55;cursor:default}button#apply.done:disabled{opacity:1;background:#166534;color:#fff}button#apply.failed:disabled{opacity:1;background:#b91c1c;color:#fff}#result.done{font-weight:800;color:#166534}#result.failed{font-weight:800;color:#b91c1c}a{color:#1555bc}#result{white-space:pre-wrap}</style></head><body><main><h1>'+esc(title)+'</h1><pre>'+esc(message)+'</pre>'+(js?'<button id="apply" type="button">担当欄へ反映する</button><p id="result" role="status"></p>':'')+winterScheduleNav_(school,esc(returnLabel))+'</main>'+(js?'<script>'+js+'</script>':'')+'</body></html>').setTitle(title);
 }
 function doGet(){return ContentService.createTextOutput('冬休み時間割は管理者画面から操作してください。');}
 function doPost(e){
@@ -238,7 +246,7 @@ function doPost(e){
     const ss=SpreadsheetApp.openById(WINTER_DIRECT_ID);
     const {read,plan}=winterDirectReadPlan_(ss,raw,yes,overwrite,school);
     const conflicts=plan.conflicts.length?'\n同時刻に別校舎で割当済み：\n'+plan.conflicts.join('\n'):'';
-    if(!plan.changes.length)return winterDirectPage_('更新なし','最新の回答と時間割に変更はありません。既存担当：'+plan.kept+'件／未割当：'+plan.shortages.length+'件'+conflicts,'');
+    if(!plan.changes.length)return winterDirectPage_('更新なし','最新の回答と時間割に変更はありません。既存担当：'+plan.kept+'件／未割当：'+plan.shortages.length+'件'+conflicts,'',undefined,school);
     const nonce=Utilities.getUuid(),sig=winterDirectSignature_(plan);
     CacheService.getUserCache().put('winterDirect:'+nonce,JSON.stringify({hash:winterDirectHash_(raw),conditional:yes,overwrite,signature:sig,staff,token,school}),600);
     const totals=(school?[school]:Object.keys(WINTER_SHEETS)).map(s=>s+'校：'+plan.changes.filter(g=>g.school===s).length+'件').join('\n');
@@ -246,11 +254,11 @@ function doPost(e){
     const message=totals+'\n追加する時間割行：'+plan.expansions.reduce((n,x)=>n+x.rowCount+(x.addSummary?1:0),0)+'行'+conflicts+'\n既存担当の書き換え：'+plan.updated+'件\n回答変更による旧担当解除：'+plan.cleared+'件\n既存担当を保持：'+plan.kept+'件\n未割当の授業枠：'+plan.shortages.length+'件\n△：'+plan.conditional+'件\n結合未確認のため除外：'+read.warnings.length+'行\n\n入力例（最大20件）\n'+examples+'\n\n生徒がいない時間帯も入力対象です。科目適性は別途確認してください。';
     const safe=v=>JSON.stringify(v).replace(/</g,'\\u003c').replace(/>/g,'\\u003e').replace(/&/g,'\\u0026');
     const js='const payload='+safe(raw)+',conditional='+JSON.stringify(yes)+',overwrite='+JSON.stringify(overwrite)+',nonce='+safe(nonce)+';const b=document.getElementById("apply"),r=document.getElementById("result");b.onclick=()=>{if(b.disabled)return;b.disabled=true;b.textContent="反映中…";r.textContent="講師担当欄を反映しています。";google.script.run.withSuccessHandler(v=>{r.textContent=v;b.textContent="✓ 処理完了";b.classList.add("done");r.classList.add("done");}).withFailureHandler(e=>{r.textContent="反映できませんでした。"+e.message;b.textContent="管理者画面から再実行してください";b.classList.add("failed");r.classList.add("failed");}).winterDirectApply(payload,conditional,overwrite,nonce);};';
-    return winterDirectPage_('冬休み時間割への一括入力確認',message,js);
+    return winterDirectPage_('冬休み時間割への一括入力確認',message,js,undefined,school);
   }catch(e){
     const quick=e.parameter.studentAction==='update'&&e.parameter.direct==='1';
     return winterDirectPage_(quick?'変更を反映できません':'一括入力できません',String(e.message||e),'',
-      quick?'閉じて管理画面へ':'管理者画面へ戻る');
+      quick?'閉じて管理画面へ':'管理者画面へ戻る',e.parameter.school);
   }
 }
 function winterDirectApply(raw,conditional,overwrite,nonce){
