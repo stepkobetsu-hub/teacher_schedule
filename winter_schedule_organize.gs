@@ -34,16 +34,16 @@ function winterOrganizeReadPlan_(ss,school){
   const grid=sh.getRange(1,1,n,26),v=grid.getDisplayValues(),values=grid.getValues(),formulas=grid.getFormulas(),notes=grid.getNotes();
   if(!WINTER_SLOTS.every((s,k)=>String(v[0][2+4*k]).normalize('NFKC').startsWith(s)&&v[0][4+4*k]==='担当'))throw new Error('時間割の列構成が変わりました。');
   const merges=grid.getMergedRanges().map(m=>({r:m.getRow()-1,c:m.getColumn()-1,n:m.getNumRows(),w:m.getNumColumns()}));
-  const days=[];
+  // 左のA・B列の集計欄と、右の授業欄は独立している。
+  // 集計見出し・集計式の行にも授業があるため、次の日付の直前までを同じ日として扱う。
+  const markers=[];
   for(let i=1;i<n;i++){
     const match=String(v[i][0]||'').normalize('NFKC').match(/^(\d{1,2})\/(\d{1,2})(?:\s|\(|$)/);
     if(!match)continue;
-    const month=Number(match[1]),day=Number(match[2]);
-    if(!((month===12&&day>=15&&day<=31)||(month===1&&day<=8)))continue;
-    let end=i+1;
-    while(end<n&&!v[end][0]&&!v[end][1]&&!formulas[end][0]&&!formulas[end][1])end++;
-    days.push({start:i,end});
+    markers.push({start:i,month:Number(match[1]),day:Number(match[2])});
   }
+  const days=markers.map((m,i)=>({...m,end:markers[i+1]?.start??n}))
+    .filter(m=>(m.month===12&&m.day>=15&&m.day<=31)||(m.month===1&&m.day>=1&&m.day<=8));
   if(!days.length)throw new Error('冬期の日付を確認できません。');
   const edits=[],colorRanges=Array.from({length:6},()=>[]),stats={slots:0,students:0,teachers:0,studentMoves:0,teacherMoves:0,protected:0};
   const occupied=(r,c)=>!!(v[r][c]||formulas[r][c]||notes[r][c]);
