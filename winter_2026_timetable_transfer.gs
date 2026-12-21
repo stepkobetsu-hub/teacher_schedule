@@ -255,10 +255,11 @@ function doPost(e){
     const safe=v=>JSON.stringify(v).replace(/</g,'\\u003c').replace(/>/g,'\\u003e').replace(/&/g,'\\u0026');
     const js='const payload='+safe(raw)+',conditional='+JSON.stringify(yes)+',overwrite='+JSON.stringify(overwrite)+',nonce='+safe(nonce)+';const b=document.getElementById("apply"),r=document.getElementById("result");b.onclick=()=>{if(b.disabled)return;b.disabled=true;b.textContent="反映中…";r.textContent="講師担当欄を反映しています。";google.script.run.withSuccessHandler(v=>{r.textContent=v;b.textContent="✓ 処理完了";b.classList.add("done");r.classList.add("done");}).withFailureHandler(e=>{r.textContent="反映できませんでした。"+e.message;b.textContent="管理者画面から再実行してください";b.classList.add("failed");r.classList.add("failed");}).winterDirectApply(payload,conditional,overwrite,nonce);};';
     return winterDirectPage_('冬休み時間割への一括入力確認',message,js,undefined,school);
-  }catch(e){
-    const quick=e.parameter.studentAction==='update'&&e.parameter.direct==='1';
-    return winterDirectPage_(quick?'変更を反映できません':'一括入力できません',String(e.message||e),'',
-      quick?'閉じて管理画面へ':'管理者画面へ戻る',e.parameter.school);
+  }catch(error){
+    const params=e?.parameter||{};
+    const quick=params.studentAction==='update'&&params.direct==='1';
+    return winterDirectPage_(quick?'変更を反映できません':'一括入力できません',String(error?.message||error),'',
+      quick?'閉じて管理画面へ':'管理者画面へ戻る',params.school);
   }
 }
 function winterDirectApply(raw,conditional,overwrite,nonce){
